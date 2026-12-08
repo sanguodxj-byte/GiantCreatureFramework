@@ -223,7 +223,7 @@ namespace GiantCreatureFramework
 
             Text.Font = GameFont.Small;
             Text.Anchor = TextAnchor.MiddleLeft;
-            GUI.color = usedKg > maxKg + 0.01f ? ColorLibrary.RedReadable : Color.white;
+            GUI.color = usedKg > maxKg + GiantCrewProvisionsUtility.CargoMassToleranceKg ? ColorLibrary.RedReadable : Color.white;
             string massLabel = $"{SafeTranslate("Mass", "Mass")}: {usedKg:0.#} / {maxKg:0.#} kg";
             Widgets.Label(new Rect(rect.x + 10f, rect.y + 4f, leftWidth, 20f), massLabel);
             GUI.color = Color.white;
@@ -728,7 +728,7 @@ namespace GiantCreatureFramework
 
             Text.Font = GameFont.Small;
             Text.Anchor = TextAnchor.MiddleRight;
-            GUI.color = totalAfterLoad > maxKg + 0.01f ? ColorLibrary.RedReadable : Color.white;
+            GUI.color = totalAfterLoad > maxKg + GiantCrewProvisionsUtility.CargoMassToleranceKg ? ColorLibrary.RedReadable : Color.white;
             Widgets.Label(
                 new Rect(headerRect.x + headerRect.width * 0.55f, headerRect.y, headerRect.width * 0.45f - 28f, 32f),
                 $"{GiantProvisionsTabDrawer.SafeTranslate("Mass", "Mass")}: {totalAfterLoad:0.#} / {maxKg:0.#} kg");
@@ -794,7 +794,7 @@ namespace GiantCreatureFramework
                 }
             }
 
-            if (selectedKg > freeKg + 0.01f)
+            if (selectedKg > freeKg + GiantCrewProvisionsUtility.CargoMassToleranceKg)
             {
                 string msg = "TooBigTransportersMassUsage".CanTranslate()
                     ? "TooBigTransportersMassUsage".Translate().ToString()

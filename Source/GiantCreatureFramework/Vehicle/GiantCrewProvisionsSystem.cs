@@ -12,6 +12,7 @@ namespace GiantCreatureFramework
     public static class GiantCrewProvisionsUtility
     {
         public const int ProvisionCheckIntervalTicks = 120;
+        internal const float CargoMassToleranceKg = 0.01f;
         private const float DefaultMassPerBodySize = 35f;
         private const float MinCargoCapacityKg = 35f;
 
@@ -42,20 +43,22 @@ namespace GiantCreatureFramework
             return Mathf.Max(MinCargoCapacityKg, host.BodySize * DefaultMassPerBodySize);
         }
 
-        public static float GetGiantInventoryMassKg(Pawn host)
+        public static float GetGiantInventoryMassKg(Pawn host) => (float)GetGiantInventoryMassPreciseKg(host);
+
+        internal static double GetGiantInventoryMassPreciseKg(Pawn host)
         {
             if (host?.inventory?.innerContainer == null)
             {
                 return 0f;
             }
             ThingOwner<Thing> container = host.inventory.innerContainer;
-            float total = 0f;
+            double total = 0;
             for (int i = 0; i < container.Count; i++)
             {
                 Thing item = container[i];
                 if (item != null && !item.Destroyed)
                 {
-                    total += item.stackCount * item.GetStatValue(StatDefOf.Mass);
+                    total += (double)item.stackCount * item.GetStatValue(StatDefOf.Mass);
                 }
             }
             return total;
