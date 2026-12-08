@@ -759,6 +759,9 @@ namespace GiantCreatureFramework
             return map.pathing?.For(pawn)?.pathGrid?.Walkable(cell) ?? cell.Walkable(map);
         }
 
+        private static int CrushDamagePerStep(CompGiantRig comp) =>
+            Mathf.Max(1, Mathf.RoundToInt(comp.RigDef.crushDamagePerStep * GiantStatOverrideManager.MeleeMultiplier(comp.Pawn.def)));
+
         public static void CrushObstaclesInCollisionCells(CompGiantRig comp, int damageOverride = -1)
         {
             if (comp == null || comp.Pawn == null || !comp.Pawn.Spawned || comp.Pawn.Dead || comp.Pawn.Downed || comp.IsAirborneOrTakingOff)
@@ -773,7 +776,7 @@ namespace GiantCreatureFramework
                 return;
             }
 
-            int damage = damageOverride > 0 ? damageOverride : Mathf.Max(1, rig.crushDamagePerStep);
+            int damage = damageOverride > 0 ? damageOverride : CrushDamagePerStep(comp);
 
             List<IntVec3> colCells = comp.Footprint.collisionCells;
             if (colCells == null || colCells.Count == 0)
@@ -842,7 +845,7 @@ namespace GiantCreatureFramework
                     Building b = blockingBuildings[i];
                     if (b.Spawned && !b.Destroyed && IsCrushableBuilding(pawn, comp, b))
                     {
-                        int lethalDamage = Mathf.Max(b.HitPoints + 25, Mathf.Max(1, comp.RigDef.crushDamagePerStep));
+                        int lethalDamage = Mathf.Max(b.HitPoints + 25, CrushDamagePerStep(comp));
                         GiantStatOverrideManager.PushPartMeleeDamageScope();
                         try
                         {

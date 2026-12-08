@@ -121,26 +121,12 @@ namespace GiantCreatureFramework
     }
 
     /// <summary>
-    /// Captures immutable startup XML baselines for every giant ThingDef/PawnKindDef/GiantRigDef and applies
+    /// Captures immutable startup XML baselines for every giant ThingDef/PawnKindDef and applies
     /// live ModSettings multipliers in memory without touching disk XMLs or save files, including proportional
     /// Hediff_Injury scaling on wounded giants so lowering max HP never causes accidental limb severing or death.
     /// </summary>
     public static class GiantStatOverrideManager
     {
-        private readonly struct AttackBaseline
-        {
-            public readonly float BasePower;
-            public readonly float BaseWarmupTime;
-            public readonly float BaseCooldownTime;
-
-            public AttackBaseline(float power, float warmup, float cooldown)
-            {
-                BasePower = power;
-                BaseWarmupTime = warmup;
-                BaseCooldownTime = cooldown;
-            }
-        }
-
         private readonly struct AppliedOverrideSnapshot : IEquatable<AppliedOverrideSnapshot>
         {
             public readonly float Health;
@@ -176,10 +162,6 @@ namespace GiantCreatureFramework
 
         private static readonly Dictionary<ThingDef, GiantStatBaseline> BaselinesByDef =
             new Dictionary<ThingDef, GiantStatBaseline>();
-        private static readonly Dictionary<GiantRigDef, int> BaseCrushDamageByRig =
-            new Dictionary<GiantRigDef, int>();
-        private static readonly Dictionary<GiantPartAttackDef, AttackBaseline> BaseAttackByInstance =
-            new Dictionary<GiantPartAttackDef, AttackBaseline>();
         private static readonly Dictionary<ThingDef, float> AppliedHealthScaleMultByDef =
             new Dictionary<ThingDef, float>();
         private static readonly Dictionary<ThingDef, AppliedOverrideSnapshot> AppliedSnapshotsByDef =
@@ -342,33 +324,16 @@ namespace GiantCreatureFramework
             {
                 baseline.LinkedRigs.Add(rig);
             }
-            if (!BaseCrushDamageByRig.ContainsKey(rig))
-            {
-                BaseCrushDamageByRig[rig] = rig.crushDamagePerStep;
-            }
-
-            IReadOnlyList<BoneNodeDef> nodes = (IReadOnlyList<BoneNodeDef>)rig.SortedNodes ?? rig.nodes;
-            if (nodes == null)
-            {
-                return;
-            }
-            for (int n = 0; n < nodes.Count; n++)
-            {
-                BoneNodeDef node = nodes[n];
-                if (node?.partAttacks == null)
-                {
-                    continue;
-                }
-                for (int a = 0; a < node.partAttacks.Count; a++)
-                {
-                    GiantPartAttackDef atk = node.partAttacks[a];
-                    if (atk != null && !BaseAttackByInstance.ContainsKey(atk))
-                    {
-                        BaseAttackByInstance[atk] = new AttackBaseline(atk.power, atk.warmupTime, atk.cooldownTime);
-                    }
-                }
-            }
         }
+
+        internal static float MeleeMultiplier(ThingDef race) =>
+            race != null && AppliedSnapshotsByDef.TryGetValue(race, out var snapshot) ? snapshot.Melee : 1f;
+
+        internal static float RangedMultiplier(ThingDef race) =>
+            race != null && AppliedSnapshotsByDef.TryGetValue(race, out var snapshot) ? snapshot.Ranged : 1f;
+
+        internal static float CooldownMultiplier(ThingDef race) =>
+            race != null && AppliedSnapshotsByDef.TryGetValue(race, out var snapshot) ? snapshot.Cooldown : 1f;
 
         public static void ApplyAllFromSettings(GiantCreatureFrameworkSettings settings)
         {
@@ -400,7 +365,7 @@ namespace GiantCreatureFramework
                 }
             }
 
-            // Pass 2: Apply active non-default overrides (run second so shared rigs never get clobbered by a 1.0x sibling)
+            // Pass 2: Apply active non-default overrides
             for (int i = 0; i < allDefs.Count; i++)
             {
                 ThingDef def = allDefs[i];
@@ -505,46 +470,6 @@ namespace GiantCreatureFramework
                 }
             }
 
-            for (int r = 0; r < baseline.LinkedRigs.Count; r++)
-            {
-                GiantRigDef rig = baseline.LinkedRigs[r];
-                if (rig == null)
-                {
-                    continue;
-                }
-                if (BaseCrushDamageByRig.TryGetValue(rig, out int baseCrush))
-                {
-                    rig.crushDamagePerStep = Mathf.Max(1, Mathf.RoundToInt(baseCrush * meleeMult));
-                }
-
-                IReadOnlyList<BoneNodeDef> nodes = (IReadOnlyList<BoneNodeDef>)rig.SortedNodes ?? rig.nodes;
-                if (nodes == null)
-                {
-                    continue;
-                }
-                for (int n = 0; n < nodes.Count; n++)
-                {
-                    BoneNodeDef node = nodes[n];
-                    if (node?.partAttacks == null)
-                    {
-                        continue;
-                    }
-                    for (int a = 0; a < node.partAttacks.Count; a++)
-                    {
-                        GiantPartAttackDef atk = node.partAttacks[a];
-                        if (atk != null && BaseAttackByInstance.TryGetValue(atk, out AttackBaseline ab))
-                        {
-                            if (atk.kind == GiantPartAttackKind.Melee)
-                            {
-                               atk.power = Mathf.Max(1f, ab.BasePower * meleeMult);
-                            }
-                            atk.warmupTime = Mathf.Max(0.05f, ab.BaseWarmupTime * cdMult);
-                            atk.cooldownTime = Mathf.Max(0.06f, ab.BaseCooldownTime * cdMult);
-                        }
-                    }
-                }
-            }
-
             bool hasDamageOverride = Mathf.Abs(meleeMult - 1f) > 0.001f || Mathf.Abs(rangedMult - 1f) > 0.001f;
             if (hasDamageOverride)
             {
@@ -578,7 +503,7 @@ namespace GiantCreatureFramework
         /// <summary>
         /// Scales outgoing non-part-melee DamageInfo (ranged projectiles, breath/magma explosions, carrier interceptors,
         /// and melee slam abilities) when instigated by a giant with an active damage override.
-        /// Part melee attacks already read the scaled GiantPartAttackDef.power inside PushPartMeleeDamageScope.
+        /// Part melee attacks already apply the race multiplier inside PushPartMeleeDamageScope.
         /// </summary>
         public static void ApplyInstigatorDamageMultiplierIfNeeded(Thing target, ref DamageInfo dinfo)
         {
@@ -767,9 +692,9 @@ namespace GiantCreatureFramework
                                     float maxCdSec = 0.2f;
                                     for (int a = 0; a < grp.Attacks.Length; a++)
                                     {
-                                        if (grp.Attacks[a] != null && grp.Attacks[a].cooldownTime > maxCdSec)
+                                        if (grp.Attacks[a] != null)
                                         {
-                                            maxCdSec = grp.Attacks[a].cooldownTime;
+                                            maxCdSec = Mathf.Max(maxCdSec, grp.Attacks[a].CooldownFor(raceDef));
                                         }
                                     }
                                     int capTicks = Mathf.Max(12, Mathf.CeilToInt(maxCdSec * 60f));
