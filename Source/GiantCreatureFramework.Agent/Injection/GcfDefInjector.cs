@@ -37,7 +37,6 @@ public static class GcfDefInjector
     private static readonly FieldInfo? HediffPartField = AccessTools.Field(typeof(Hediff), "part");
 
     private static readonly HashSet<Def> Injected = new(ReferenceEqualityComparer.Instance);
-    private static readonly HashSet<string> UncommittedTextures = new(StringComparer.Ordinal);
     private static Dictionary<string, string>? _committedHashes;
     private static ParentNodeLocator? _parents;
 
@@ -145,27 +144,23 @@ public static class GcfDefInjector
         }
 
         AgentContentRoot.EnsureLoadFolder(creatureName);
-        if (dryRun)
-        {
-            var validatedTextures = GcfRuntimeTextures.ValidateOnly(owner, AgentContentRoot.AllTextureRoots(creatureName), report);
-            report.Textures.AddRange(validatedTextures);
-        }
-        else
-        {
-            var newlySynced = GcfRuntimeTextures.Sync(owner, AgentContentRoot.AllTextureRoots(creatureName), report);
-            foreach (var tex in newlySynced)
-            {
-                UncommittedTextures.Add(tex);
-            }
-            report.Textures.AddRange(UncommittedTextures.OrderBy(t => t, StringComparer.Ordinal));
-        }
-
+        var textures = new List<GcfRuntimeTextures.Change>();
         var batch = new Batch();
         using (var capture = ScopedLogCapture.Begin())
         {
             bool Clean() => report.Errors.Count == 0 && capture.Errors.Count == 0;
             try
             {
+                var roots = AgentContentRoot.AllTextureRoots(creatureName);
+                if (dryRun)
+                {
+                    report.Textures.AddRange(GcfRuntimeTextures.ValidateOnly(owner, roots, report));
+                }
+                else
+                {
+                    GcfRuntimeTextures.Sync(owner, roots, report, textures);
+                    report.Textures.AddRange(textures.Select(t => t.Key).Distinct(StringComparer.Ordinal).OrderBy(k => k, StringComparer.Ordinal));
+                }
                 Parse(owner, creatureName, dryRun, batch, report);
                 if (Clean()) Classify(batch, report);
                 if (Clean())
@@ -205,18 +200,25 @@ public static class GcfDefInjector
         {
             try
             {
-                Rollback(batch);
+                try
+                {
+                    Rollback(batch);
+                }
+                finally
+                {
+                    if (textures.Count > 0) GcfRuntimeTextures.Rollback(owner, textures);
+                }
+                report.RolledBack = true;
             }
             catch (Exception ex)
             {
                 report.Error("rollback_failed", "", ex.ToString());
             }
-            report.RolledBack = true;
             return batch;
         }
 
         AssignShortHashes(batch);
-        UncommittedTextures.Clear();
+        GcfRuntimeTextures.Commit(textures);
         foreach (var def in batch.Added)
         {
             Injected.Add(def);
