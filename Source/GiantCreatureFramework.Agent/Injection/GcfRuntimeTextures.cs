@@ -18,6 +18,8 @@ public static class GcfRuntimeTextures
     // A replaced texture may still be bound to materials of pawns that have not rebuilt their
     // graphics yet, so it is destroyed one sync later instead of immediately.
     private static readonly List<Texture2D> Retired = new();
+    internal sealed record Change(string Key, Texture2D Loaded, bool HadPrevious, Texture2D? Previous,
+        bool WasIndexed, (long Length, DateTime WriteUtc, string FullPath)? PreviousStamp);
 
     private static readonly FieldInfo? TrieField = AccessTools.Field(typeof(ModContentHolder<Texture2D>), "contentListTrie");
     private static readonly FieldInfo? GraphicsField = AccessTools.Field(typeof(GraphicDatabase), "allGraphics");
@@ -98,6 +100,14 @@ public static class GcfRuntimeTextures
     /// <returns>Texture paths (relative, no extension, forward slashes) that were added or replaced.</returns>
     public static List<string> Sync(ModContentPack owner, IEnumerable<string> texturesRoots, InjectionReport report)
     {
+        var changes = new List<Change>();
+        Sync(owner, texturesRoots, report, changes);
+        Commit(changes);
+        return changes.Select(change => change.Key).ToList();
+    }
+
+    internal static void Sync(ModContentPack owner, IEnumerable<string> texturesRoots, InjectionReport report, List<Change> changes)
+    {
         foreach (var texture in Retired)
         {
             if (texture != null)
@@ -107,7 +117,6 @@ public static class GcfRuntimeTextures
         }
         Retired.Clear();
 
-        var changed = new List<string>();
         var holder = owner.GetContentHolder<Texture2D>();
         var trie = TrieField?.GetValue(holder) as StringTrieSet;
 
@@ -117,7 +126,8 @@ public static class GcfRuntimeTextures
             {
                 var fullPath = Path.GetFullPath(file);
                 var (len, utc) = StampOf(file);
-                if (Stamps.TryGetValue(key, out var known) &&
+                bool hadStamp = Stamps.TryGetValue(key, out var known);
+                if (hadStamp &&
                     known.Length == len &&
                     known.WriteUtc == utc &&
                     string.Equals(known.FullPath, fullPath, StringComparison.OrdinalIgnoreCase) &&
@@ -126,7 +136,7 @@ public static class GcfRuntimeTextures
                     continue;
                 }
 
-                Texture2D? texture;
+                Texture2D? texture = null;
                 try
                 {
                     texture = Texture2D.LoadFromFile(file);
@@ -140,6 +150,7 @@ public static class GcfRuntimeTextures
                 }
                 catch (Exception ex)
                 {
+                    if (texture != null) UnityEngine.Object.Destroy(texture);
                     report.Error("texture_unreadable", key, ex.Message);
                     continue;
                 }
@@ -149,23 +160,44 @@ public static class GcfRuntimeTextures
                     continue;
                 }
 
-                Invalidate(key, holder.contentList.TryGetValue(key, out var previous) ? previous : null);
-                if (previous != null)
-                {
-                    Retired.Add(previous);
-                }
+                bool hadPrevious = holder.contentList.TryGetValue(key, out var previous);
+                bool wasIndexed = trie?.Contains(key) == true;
+                changes.Add(new(key, texture, hadPrevious, previous, wasIndexed, hadStamp ? known : null));
+                Invalidate(key, previous);
 
                 holder.contentList[key] = texture;
-                if (trie != null && !trie.Contains(key))
+                if (trie != null && !wasIndexed)
                 {
                     trie.Add(key);
                 }
                 Stamps[key] = (len, utc, fullPath);
-                changed.Add(key);
             }
         }
+    }
 
-        return changed;
+    internal static void Commit(List<Change> changes)
+    {
+        foreach (var change in changes)
+        {
+            if (change.Previous != null) Retired.Add(change.Previous);
+        }
+    }
+
+    internal static void Rollback(ModContentPack owner, List<Change> changes)
+    {
+        var holder = owner.GetContentHolder<Texture2D>();
+        var trie = TrieField?.GetValue(holder) as StringTrieSet;
+        for (int i = changes.Count - 1; i >= 0; i--)
+        {
+            var change = changes[i];
+            if (change.HadPrevious) holder.contentList[change.Key] = change.Previous!;
+            else holder.contentList.Remove(change.Key);
+            if (!change.WasIndexed) trie?.Remove(change.Key);
+            if (change.PreviousStamp is { } stamp) Stamps[change.Key] = stamp;
+            else Stamps.Remove(change.Key);
+            Invalidate(change.Key, change.Loaded);
+            Retired.Add(change.Loaded);
+        }
     }
 
     private static IEnumerable<(string Key, string File)> Enumerate(string texturesRoot)
