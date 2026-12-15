@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LanguageData>
+  <GCF_DoBillsVehicleFactory.label>在兵工厂装配载具</GCF_DoBillsVehicleFactory.label>
+  <GCF_DoBillsVehicleFactory.verb>装配</GCF_DoBillsVehicleFactory.verb>
+  <GCF_DoBillsVehicleFactory.gerund>正在装配载具：</GCF_DoBillsVehicleFactory.gerund>
+  <GCF_RepairGiantVehicleAtFactory.label>在兵工厂入坞维修载具</GCF_RepairGiantVehicleAtFactory.label>
+  <GCF_RepairGiantVehicleAtFactory.verb>维修</GCF_RepairGiantVehicleAtFactory.verb>
+  <GCF_RepairGiantVehicleAtFactory.gerund>正在维修载具：</GCF_RepairGiantVehicleAtFactory.gerund>
+</LanguageData>

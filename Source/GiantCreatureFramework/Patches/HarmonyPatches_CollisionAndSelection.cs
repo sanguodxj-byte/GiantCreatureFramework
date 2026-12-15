@@ -166,7 +166,23 @@ namespace GiantCreatureFramework
             PathingContext pc,
             ref bool __result)
         {
-            if (GiantFastLookup.IsEmpty || pc?.map == null)
+            if (pc?.map == null)
+            {
+                return;
+            }
+            IntVec3 cell = pc.map.cellIndices.IndexToCell(index);
+            if (!__result && Building_GiantVehicleFactory.HasAnyBlockedFactoryWalls
+                && Building_GiantVehicleFactory.IsBlockedWallCellAt(pc.map, cell))
+            {
+                Pawn active = GiantPathingContext.ActiveGiant;
+                bool airborne = active != null && (GiantFastLookup.TryGetRig(active)?.IsAirborneOrTakingOff ?? false);
+                if (!airborne)
+                {
+                    __result = true;
+                    return;
+                }
+            }
+            if (GiantFastLookup.IsEmpty)
             {
                 return;
             }
@@ -180,7 +196,6 @@ namespace GiantCreatureFramework
             {
                 return;
             }
-            IntVec3 cell = pc.map.cellIndices.IndexToCell(index);
             if (comp.IsAirborneOrTakingOff)
             {
                 if (__result && GiantFlightUtility.IsCellPassableForFlight(pc.map, comp, cell))
@@ -395,10 +410,22 @@ namespace GiantCreatureFramework
             Pawn ___pawn,
             Unity.Collections.NativeArray<ushort> ___providerCost)
         {
-            if (___map == null || ___pawn == null ||
-                GiantFootprintMapComponent.ShouldPawnIgnoreGiantCollision(___pawn) ||
-                !___providerCost.IsCreated ||
-                (GiantFastLookup.TryGetRig(___pawn)?.IsCurrentlyAirborne ?? false))
+            if (___map == null || ___pawn == null || !___providerCost.IsCreated)
+            {
+                return;
+            }
+            bool isAirborne = GiantFastLookup.TryGetRig(___pawn)?.IsCurrentlyAirborne ?? false;
+            if (isAirborne)
+            {
+                return;
+            }
+
+            if (Building_GiantVehicleFactory.HasAnyBlockedFactoryWalls)
+            {
+                Building_GiantVehicleFactory.ApplyBlockedWallCostsToProviderGrid(___map, ___providerCost);
+            }
+
+            if (GiantFootprintMapComponent.ShouldPawnIgnoreGiantCollision(___pawn))
             {
                 return;
             }
@@ -2000,11 +2027,19 @@ namespace GiantCreatureFramework
             Pawn pawn,
             ref bool __result)
         {
-            if (map == null || pawn == null || GiantFastLookup.IsEmpty)
+            if (map == null || pawn == null)
             {
                 return;
             }
-            if (GiantFastLookup.TryGetRig(pawn) is CompGiantRig comp)
+            CompGiantRig comp = GiantFastLookup.IsEmpty ? null : GiantFastLookup.TryGetRig(pawn);
+            if (__result && Building_GiantVehicleFactory.HasAnyBlockedFactoryWalls
+                && !(comp?.IsAirborneOrTakingOff ?? false)
+                && Building_GiantVehicleFactory.IsBlockedWallCellAt(map, c))
+            {
+                __result = false;
+                return;
+            }
+            if (comp != null)
             {
                 if (comp.IsAirborneOrTakingOff)
                 {

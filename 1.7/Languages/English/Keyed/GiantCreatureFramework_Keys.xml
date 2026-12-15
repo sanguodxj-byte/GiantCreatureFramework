@@ -208,4 +208,12 @@ Active Hit Cells (Green+Red): {3}  |  Solid Collision Cells (Red): {4}</GCF_Insp
   <GCF_FloatMenu_LoadIntoGiantCount>Load {0} into {1} ({2})</GCF_FloatMenu_LoadIntoGiantCount>
   <GCF_FloatMenu_LoadIntoGiantSlider>Load {0} into {1}...</GCF_FloatMenu_LoadIntoGiantSlider>
   <GCF_FloatMenu_LoadIntoGiantDisabled>Cannot load {0} into {1}: {2}</GCF_FloatMenu_LoadIntoGiantDisabled>
+  <GCF_Factory_ToggleRepairLabel>Docking repair</GCF_Factory_ToggleRepairLabel>
+  <GCF_Factory_ToggleRepairDesc>When no fabrication bill is active, allow engineers to repair damaged or severed parts on friendly vehicles parked on the 7x7 bay pad using steel.</GCF_Factory_ToggleRepairDesc>
+  <GCF_Factory_InspectBuilding>Fabricating: {0} ({1}%)</GCF_Factory_InspectBuilding>
+  <GCF_Factory_InspectActivePart>Active module: {0} ({1}/{2} · {3}%)</GCF_Factory_InspectActivePart>
+  <GCF_Factory_InspectRepairing>Repairing docked {0}: {1} ({2}%, {3} damaged parts left)</GCF_Factory_InspectRepairing>
+  <GCF_Factory_InspectRepairReady>Docked vehicle ready for repair: {0} ({1} damaged/missing parts)</GCF_Factory_InspectRepairReady>
+  <GCF_Factory_NoRepairSteel>Missing steel for part repair (need {0})</GCF_Factory_NoRepairSteel>
+  <GCF_Factory_VehicleCompleted>{0} has rolled off the assembly bay at {1}.</GCF_Factory_VehicleCompleted>
 </LanguageData>

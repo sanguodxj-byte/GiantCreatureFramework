@@ -59,4 +59,33 @@
     <shaderPath>Map/GCF_GiantDropShadow</shaderPath>
   </ShaderTypeDef>
 
+  <ShaderDef>
+    <defName>GCF_VehicleHologram</defName>
+    <shaderProgram>
+      <vertexShaderFileName>SceneDefault.vert.glsl</vertexShaderFileName>
+      <fragmentShaderFileName>GCF_VehicleHologram.frag.glsl</fragmentShaderFileName>
+      <useTexture>true</useTexture>
+      <flipTextureST>true</flipTextureST>
+      <transparent>true</transparent>
+      <blendMode>Custom</blendMode>
+      <blendSrcFactor>One</blendSrcFactor>
+      <blendDstFactor>OneMinusSrcAlpha</blendDstFactor>
+      <depthTest>true</depthTest>
+      <depthWrite>false</depthWrite>
+      <cullMode>None</cullMode>
+      <renderQueue>3120</renderQueue>
+      <textureWrapOverrides>
+        <li>
+          <key>_MainTex</key>
+          <value>Clamp</value>
+        </li>
+      </textureWrapOverrides>
+    </shaderProgram>
+  </ShaderDef>
+
+  <ShaderTypeDef>
+    <defName>GCF_VehicleHologram</defName>
+    <shaderPath>Map/GCF_VehicleHologram</shaderPath>
+  </ShaderTypeDef>
+
 </Defs>

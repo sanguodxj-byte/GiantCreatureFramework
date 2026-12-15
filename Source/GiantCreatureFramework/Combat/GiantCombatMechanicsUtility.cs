@@ -17,9 +17,6 @@ namespace GiantCreatureFramework
         [ThreadStatic]
         private static bool isEvaluatingGiantPain;
 
-        [ThreadStatic]
-        private static bool isEvaluatingPrematureLethalGuard;
-
         private static readonly ConditionalWeakTable<Explosion, Dictionary<int, HashSet<int>>> explosionStruckBonesTable =
             new ConditionalWeakTable<Explosion, Dictionary<int, HashSet<int>>>();
 
@@ -384,10 +381,24 @@ namespace GiantCreatureFramework
             return Mathf.Clamp(2.0f + 0.14f * nodeCount, 3.2f, 6.0f);
         }
 
-        /// <summary>
-        /// Guards against cumulative-injury threshold death when a giant still has a healthy core hull (> 18% HP)
-        /// and fewer than 2 exterior modules severed, forcing attackers to visibly break armor/limbs or breach the core.
-        /// </summary>
+        public static float ComputeTotalInjurySeverity(Pawn pawn)
+        {
+            if (pawn?.health?.hediffSet?.hediffs == null)
+            {
+                return 0f;
+            }
+            float sum = 0f;
+            List<Hediff> hediffs = pawn.health.hediffSet.hediffs;
+            for (int i = 0; i < hediffs.Count; i++)
+            {
+                if (hediffs[i] is Hediff_Injury inj && inj.Severity > 0f)
+                {
+                    sum += inj.Severity;
+                }
+            }
+            return sum;
+        }
+
         public static bool ShouldPreventPrematureLethalThresholdDeath(
             float corePartHpPct,
             int severedBoneCount,
@@ -401,11 +412,6 @@ namespace GiantCreatureFramework
             return severedBoneCount < minRequiredSevers;
         }
 
-        /// <summary>
-        /// Extended premature lethal-threshold guard for multi-bone bosses: even after 2+ fragile peripheral
-        /// appendages (e.g. wing lances, crests, talons) break, suppresses vanilla <c>LethalDamageThreshold</c>
-        /// instant death while both the core shell and synchronized overall boss health remain above 18%.
-        /// </summary>
         public static bool ShouldPreventPrematureLethalThresholdDeath(
             float corePartHpPct,
             int severedBoneCount,
@@ -424,114 +430,17 @@ namespace GiantCreatureFramework
             return synchronizedHealthPct > 0.18f;
         }
 
-        private static void ComputeSafePartMaxAndCurrentHealth(
-            Pawn pawn,
-            HediffSet hediffSet,
-            BodyPartRecord part,
-            out float maxHp,
-            out float curHp)
-        {
-            if (part?.def == null)
-            {
-                maxHp = 1f;
-                curHp = 0f;
-                return;
-            }
-
-            bool hasLiveAgeTracker = pawn?.ageTracker?.CurLifeStage != null;
-            maxHp = Mathf.Max(
-                1f,
-                hasLiveAgeTracker
-                    ? part.def.GetMaxHealth(pawn)
-                    : Mathf.CeilToInt(part.def.hitPoints * Mathf.Max(0.01f, pawn?.RaceProps?.baseHealthScale ?? 1f)));
-
-            if (hediffSet == null || hediffSet.PartIsMissing(part))
-            {
-                curHp = 0f;
-                return;
-            }
-
-            if (hasLiveAgeTracker)
-            {
-                curHp = Mathf.Clamp(hediffSet.GetPartHealth(part), 0f, maxHp);
-                return;
-            }
-
-            curHp = maxHp;
-            List<Hediff> hediffs = hediffSet.hediffs;
-            if (hediffs != null)
-            {
-                for (int i = 0; i < hediffs.Count; i++)
-                {
-                    if (hediffs[i] is Hediff_MissingPart && hediffs[i].Part == part)
-                    {
-                        curHp = 0f;
-                        return;
-                    }
-                    if (hediffs[i] is Hediff_Injury inj && inj.Part == part)
-                    {
-                        curHp = !inj.destroysBodyParts
-                            ? Mathf.Max(curHp - inj.Severity, 1f)
-                            : Mathf.Max(curHp - inj.Severity, 0f);
-                    }
-                }
-            }
-            curHp = Mathf.Clamp(curHp, 0f, maxHp);
-        }
-
-        private static float ComputeAnatomicalGiantHealthPercentNonRecursive(
-            Pawn pawn,
-            CompGiantRig comp,
-            HediffSet hediffSet,
-            float corePct)
-        {
-            float sumRigHp = 0f;
-            float sumRigMax = 0f;
-            if (comp?.RigDef?.SortedNodes != null)
-            {
-                BoneNodeDef[] nodes = comp.RigDef.SortedNodes;
-                for (int i = 0; i < nodes.Length; i++)
-                {
-                    BodyPartRecord rec = comp.GetLinkedBodyPartRecord(i);
-                    if (rec == null)
-                    {
-                        continue;
-                    }
-                    ComputeSafePartMaxAndCurrentHealth(pawn, hediffSet, rec, out float maxHp, out float curHp);
-                    bool missing = (!comp.IsBoneVisibleThreadSafe(i) && nodes[i].hideWhenMissing) || hediffSet.PartIsMissing(rec);
-                    sumRigHp += missing ? 0f : curHp;
-                    sumRigMax += maxHp;
-                }
-            }
-
-            float weightedRigPct = GiantBossHealthBarHUD.ComputeWeightedBossHealthPercent(
-                corePct, sumRigHp, sumRigMax, pawn != null && pawn.Dead);
-
-            float sumBodyHp = 0f;
-            float sumBodyMax = 0f;
-            List<BodyPartRecord> allParts = pawn?.RaceProps?.body?.AllParts;
-            if (allParts != null && allParts.Count > 0)
-            {
-                for (int i = 0; i < allParts.Count; i++)
-                {
-                    BodyPartRecord p = allParts[i];
-                    if (p?.def == null)
-                    {
-                        continue;
-                    }
-                    ComputeSafePartMaxAndCurrentHealth(pawn, hediffSet, p, out float pMax, out float pCur);
-                    sumBodyHp += pCur;
-                    sumBodyMax += pMax;
-                }
-            }
-
-            float allBodyPct = sumBodyMax > 0.001f ? Mathf.Clamp01(sumBodyHp / sumBodyMax) : weightedRigPct;
-            return Mathf.Min(Mathf.Clamp01(weightedRigPct), Mathf.Clamp01(allBodyPct));
-        }
-
+        /// <summary>
+        /// Suppresses cumulative-injury lethal threshold death only for giants configured with <c>onlyDieWhenCoreDestroyed</c>
+        /// while their core hull and lethal core bones remain intact; all other giants die linearly at <c>LethalDamageThreshold</c>.
+        /// </summary>
         public static bool ShouldPreventPrematureLethalThresholdDeath(Pawn pawn, CompGiantRig comp)
         {
             if (pawn?.health?.hediffSet == null || comp?.RigDef == null || !comp.RigDef.enableLimbPartDamageRouting)
+            {
+                return false;
+            }
+            if (!comp.RigDef.onlyDieWhenCoreDestroyed)
             {
                 return false;
             }
@@ -545,57 +454,7 @@ namespace GiantCreatureFramework
             {
                 return false;
             }
-            if (comp.RigDef.onlyDieWhenCoreDestroyed)
-            {
-                return true;
-            }
-
-            ComputeSafePartMaxAndCurrentHealth(pawn, hediffSet, core, out float coreMax, out float coreCur);
-            float corePct = Mathf.Clamp01(coreCur / coreMax);
-            if (corePct <= 0.18f)
-            {
-                return false;
-            }
-
-            int totalSeverable = 0;
-            BoneNodeDef[] nodes = comp.RigDef.SortedNodes;
-            for (int i = 0; i < nodes.Length; i++)
-            {
-                if (nodes[i].hideWhenMissing && nodes[i].linkedBodyPart != null)
-                {
-                    totalSeverable++;
-                }
-            }
-            if (totalSeverable == 0)
-            {
-                return false;
-            }
-
-            int severedCount = comp.CountSeveredBones();
-            int minRequiredSevers = Mathf.Clamp(totalSeverable >= 4 ? 2 : 1, 1, 2);
-            if (severedCount < minRequiredSevers)
-            {
-                return true;
-            }
-
-            if (isEvaluatingPrematureLethalGuard || pawn.ageTracker?.CurLifeStage == null)
-            {
-                float anatomicalHpPct = ComputeAnatomicalGiantHealthPercentNonRecursive(pawn, comp, hediffSet, corePct);
-                return ShouldPreventPrematureLethalThresholdDeath(corePct, severedCount, totalSeverable, anatomicalHpPct);
-            }
-
-            float syncedHpPct;
-            isEvaluatingPrematureLethalGuard = true;
-            try
-            {
-                syncedHpPct = GiantBossHealthBarHUD.ComputeSynchronizedGiantHealthPercent(pawn, comp);
-            }
-            finally
-            {
-                isEvaluatingPrematureLethalGuard = false;
-            }
-
-            return ShouldPreventPrematureLethalThresholdDeath(corePct, severedCount, totalSeverable, syncedHpPct);
+            return true;
         }
 
         /// <summary>

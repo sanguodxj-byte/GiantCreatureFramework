@@ -192,10 +192,7 @@ namespace GiantCreatureFramework
             }
             float anatomicalPct = Mathf.Min(Mathf.Clamp01(weightedRigPct), Mathf.Clamp01(allBodyPartsPct));
             float clampedLethal = Mathf.Clamp01(lethalIntegrityPct);
-            float effectiveLethalCap = preventPrematureLethalDeath
-                ? Mathf.Lerp(0.20f, 1f, clampedLethal)
-                : Mathf.Max(0.01f, clampedLethal);
-            return Mathf.Clamp01(Mathf.Min(anatomicalPct, effectiveLethalCap));
+            return Mathf.Clamp01(Mathf.Min(anatomicalPct, clampedLethal));
         }
 
         public static float ComputeSynchronizedGiantHealthPercent(Pawn pawn, CompGiantRig comp)
@@ -271,21 +268,14 @@ namespace GiantCreatureFramework
             }
             float allBodyPct = sumBodyMax > 0.001f ? Mathf.Clamp01(sumBodyHp / sumBodyMax) : weightedRigPct;
 
-            float totalInjurySeverity = 0f;
-            for (int i = 0; i < hediffs.Count; i++)
-            {
-                if (hediffs[i] is Hediff_Injury inj && inj.Severity > 0f)
-                {
-                    totalInjurySeverity += inj.Severity;
-                }
-            }
+            float totalInjurySeverity = GiantCombatMechanicsUtility.ComputeTotalInjurySeverity(pawn);
             float lethalThresh = Mathf.Max(1f, pawn.health.LethalDamageThreshold);
             float lethalIntegrityPct = (comp?.RigDef != null && comp.RigDef.onlyDieWhenCoreDestroyed)
                 ? 1f
                 : Mathf.Clamp01(1f - totalInjurySeverity / lethalThresh);
-            bool preventPremature = comp != null && GiantCombatMechanicsUtility.ShouldPreventPrematureLethalThresholdDeath(pawn, comp);
+            bool preventPrematureFlag = comp != null && GiantCombatMechanicsUtility.ShouldPreventPrematureLethalThresholdDeath(pawn, comp);
 
-            return ReconcileBossHealthPercent(weightedRigPct, allBodyPct, lethalIntegrityPct, preventPremature, pawn.Dead);
+            return ReconcileBossHealthPercent(weightedRigPct, allBodyPct, lethalIntegrityPct, preventPrematureFlag, pawn.Dead);
         }
 
         private static string SafeCapitalizeLabel(string raw)

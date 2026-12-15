@@ -88,6 +88,14 @@ namespace GiantCreatureFramework
         public bool BoardCrewForVehicles { get; set; } = false;
         public float CameraRootSize { get; set; } = 0f;
         public bool DebugDrawMeleeContacts { get; set; } = false;
+        public string RecordingOutputPath { get; set; } = string.Empty;
+        public string RecordingFfmpegPath { get; set; } = string.Empty;
+        public int RecordingFps { get; set; } = 60;
+        public int RecordingTicksPerFrame { get; set; } = 1;
+        public float RecordingIntroSeconds { get; set; } = 1.5f;
+        public float RecordingMaxMatchSeconds { get; set; } = 180f;
+        public float RecordingPostKoSeconds { get; set; } = 5.0f;
+        public int RecordingCrf { get; set; } = 17;
 
         private static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions
         {
@@ -125,7 +133,15 @@ namespace GiantCreatureFramework
                 HideDevToolbar = HideDevToolbar,
                 BoardCrewForVehicles = BoardCrewForVehicles,
                 CameraRootSize = CameraRootSize,
-                DebugDrawMeleeContacts = DebugDrawMeleeContacts
+                DebugDrawMeleeContacts = DebugDrawMeleeContacts,
+                RecordingOutputPath = RecordingOutputPath,
+                RecordingFfmpegPath = RecordingFfmpegPath,
+                RecordingFps = RecordingFps,
+                RecordingTicksPerFrame = RecordingTicksPerFrame,
+                RecordingIntroSeconds = RecordingIntroSeconds,
+                RecordingMaxMatchSeconds = RecordingMaxMatchSeconds,
+                RecordingPostKoSeconds = RecordingPostKoSeconds,
+                RecordingCrf = RecordingCrf
             };
         }
 
@@ -158,6 +174,14 @@ namespace GiantCreatureFramework
             {
                 CameraRootSize = 0f;
             }
+            RecordingOutputPath = RecordingOutputPath?.Trim() ?? string.Empty;
+            RecordingFfmpegPath = RecordingFfmpegPath?.Trim() ?? string.Empty;
+            RecordingFps = Mathf.Clamp(RecordingFps <= 0 ? 60 : RecordingFps, 15, 60);
+            RecordingTicksPerFrame = Mathf.Clamp(RecordingTicksPerFrame <= 0 ? 1 : RecordingTicksPerFrame, 1, 12);
+            RecordingIntroSeconds = Mathf.Clamp(RecordingIntroSeconds, 0f, 10f);
+            RecordingMaxMatchSeconds = Mathf.Clamp(RecordingMaxMatchSeconds <= 0f ? 180f : RecordingMaxMatchSeconds, 5f, 600f);
+            RecordingPostKoSeconds = Mathf.Clamp(RecordingPostKoSeconds, 0f, 30f);
+            RecordingCrf = Mathf.Clamp(RecordingCrf <= 0 ? 17 : RecordingCrf, 12, 28);
         }
 
         public static GiantArenaPresetId ResolvePresetId(string raw)
@@ -427,5 +451,14 @@ namespace GiantCreatureFramework
         public float MinCrossSideDistance { get; set; } = -1f;
         public List<GiantArenaFighterSnapshot> Fighters { get; set; } = new List<GiantArenaFighterSnapshot>();
         public GiantArenaCameraRecommendation RecommendedCamera { get; set; } = new GiantArenaCameraRecommendation();
+        public bool MandatoryRecording { get; set; } = true;
+        public bool RecordingActive { get; set; }
+        public bool RecordingFinished { get; set; }
+        public bool RecordingSucceeded { get; set; }
+        public string RecordingOutputPath { get; set; } = string.Empty;
+        public string RecordingBgmTrack { get; set; } = string.Empty;
+        public int RecordingMusicEvents { get; set; }
+        public int RecordingSfxEvents { get; set; }
+        public string RecordingError { get; set; } = string.Empty;
     }
 }

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LanguageData>
+  <GCF_VehicleFactory.label>重型载具兵工厂</GCF_VehicleFactory.label>
+  <GCF_VehicleFactory.description>一座 7x7 可直通驶入的装甲载具制造与大修坞。技师按工作台流程严格逐部件装配巨型载具——按各部位结构血量分配工时，以全息投影扫光将每个部件实体化；空闲时可直接对停靠在装配坪上的受损或断件己方载具进行逐部件维修。</GCF_VehicleFactory.description>
+  <GCF_UnfinishedGiantVehicle.label>未完成的载具总成</GCF_UnfinishedGiantVehicle.label>
+  <GCF_UnfinishedGiantVehicle.description>正在重型载具兵工厂装配坪上逐部件建造的巨型载具半成品。</GCF_UnfinishedGiantVehicle.description>
+</LanguageData>

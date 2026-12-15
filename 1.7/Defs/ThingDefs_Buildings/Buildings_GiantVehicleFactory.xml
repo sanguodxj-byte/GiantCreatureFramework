@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Defs>
+
+  <ThingDef ParentName="UnfinishedBase">
+    <defName>GCF_UnfinishedGiantVehicle</defName>
+    <label>unfinished vehicle assembly</label>
+    <description>An in-progress giant vehicle assembly under fabrication at a vehicle arsenal bay.</description>
+    <thingClass>GiantCreatureFramework.UnfinishedGiantVehicle</thingClass>
+    <graphicData>
+      <texPath>Things/Item/Unfinished/UnfinishedWeapon</texPath>
+      <graphicClass>Graphic_Single</graphicClass>
+    </graphicData>
+    <neverMultiSelect>true</neverMultiSelect>
+    <statBases>
+      <Flammability>0</Flammability>
+    </statBases>
+  </ThingDef>
+
+  <ThingDef ParentName="BenchBase">
+    <defName>GCF_VehicleFactory</defName>
+    <label>heavy vehicle arsenal bay</label>
+    <description>A 7x7 drive-through heavy armored vehicle fabrication and overhaul bay. Engineers assemble giant vehicles strictly one structural module at a time from the lowest layer upward—projecting holographic weld guides scaled to each part's structural hit points until every module solidifies. When idle, damaged or crippled vehicles parked on the bay pad can be repaired module-by-module using steel.</description>
+    <thingClass>GiantCreatureFramework.Building_GiantVehicleFactory</thingClass>
+    <drawerType>MapMeshAndRealTime</drawerType>
+    <graphicData>
+      <texPath>Things/Building/GCF_VehicleFactory/GCF_VehicleFactory</texPath>
+      <graphicClass>Graphic_Multi</graphicClass>
+      <drawSize>(11.2, 11.2)</drawSize>
+      <damageData>
+        <cornerTL>Damage/Corner</cornerTL>
+        <cornerTR>Damage/Corner</cornerTR>
+        <cornerBL>Damage/Corner</cornerBL>
+        <cornerBR>Damage/Corner</cornerBR>
+      </damageData>
+    </graphicData>
+    <uiIconPath>Things/Building/GCF_VehicleFactory/GCF_VehicleFactory_south</uiIconPath>
+    <size>(7, 7)</size>
+    <rotatable>true</rotatable>
+    <altitudeLayer>BuildingBelowTop</altitudeLayer>
+    <passability>Standable</passability>
+    <pathCost>14</pathCost>
+    <fillPercent>0.0</fillPercent>
+    <castEdgeShadows>false</castEdgeShadows>
+    <staticSunShadowHeight>0.0</staticSunShadowHeight>
+    <surfaceType>Item</surfaceType>
+    <hasInteractionCell>true</hasInteractionCell>
+    <interactionCellOffset>(2, 0, 4)</interactionCellOffset>
+    <interactionCellIcon>DiningChair</interactionCellIcon>
+    <designationCategory>Production</designationCategory>
+    <uiOrder>2650</uiOrder>
+    <costList>
+      <Steel>450</Steel>
+      <Plasteel>80</Plasteel>
+      <ComponentIndustrial>12</ComponentIndustrial>
+    </costList>
+    <statBases>
+      <MaxHitPoints>650</MaxHitPoints>
+      <WorkToBuild>12000</WorkToBuild>
+      <Flammability>0.2</Flammability>
+      <Cleanliness>-2</Cleanliness>
+      <WorkTableWorkSpeedFactor>1.0</WorkTableWorkSpeedFactor>
+    </statBases>
+    <researchPrerequisites>
+      <li>Machining</li>
+    </researchPrerequisites>
+    <building>
+      <spawnedConceptLearnOpportunity>BillsTab</spawnedConceptLearnOpportunity>
+      <unpoweredWorkTableWorkSpeedFactor>0.0</unpoweredWorkTableWorkSpeedFactor>
+      <destroySound>BuildingDestroyed_Metal_Big</destroySound>
+    </building>
+    <inspectorTabs>
+      <li>ITab_Bills</li>
+    </inspectorTabs>
+    <comps>
+      <li Class="CompProperties_Power">
+        <compClass>CompPowerTrader</compClass>
+        <basePowerConsumption>450</basePowerConsumption>
+        <shortCircuitInRain>false</shortCircuitInRain>
+      </li>
+      <li Class="CompProperties_Flickable" />
+      <li Class="CompProperties_Breakdownable" />
+      <li Class="GiantCreatureFramework.CompProperties_GiantVehicleFactory">
+        <repairWorkPerHp>6.0</repairWorkPerHp>
+        <repairSteelPerHp>0.025</repairSteelPerHp>
+        <dockSearchMarginCells>1</dockSearchMarginCells>
+        <allowDockingRepair>true</allowDockingRepair>
+      </li>
+    </comps>
+    <placeWorkers>
+      <li>PlaceWorker_PreventInteractionSpotOverlap</li>
+      <li>GiantCreatureFramework.PlaceWorker_VehicleFactoryExit</li>
+    </placeWorkers>
+  </ThingDef>
+
+</Defs>

@@ -13,4 +13,11 @@
     <reportString>loading TargetA into TargetB.</reportString>
     <allowOpportunisticPrefix>true</allowOpportunisticPrefix>
   </JobDef>
+
+  <JobDef>
+    <defName>GCF_RepairGiantVehicleAtFactory</defName>
+    <driverClass>GiantCreatureFramework.JobDriver_RepairGiantVehicleAtFactory</driverClass>
+    <reportString>repairing TargetB at TargetA.</reportString>
+    <allowOpportunisticPrefix>true</allowOpportunisticPrefix>
+  </JobDef>
 </Defs>

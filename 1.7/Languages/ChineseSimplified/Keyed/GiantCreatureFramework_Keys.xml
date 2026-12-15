@@ -208,4 +208,12 @@
   <GCF_FloatMenu_LoadIntoGiantCount>将 {0} 装入 {1}（{2}）</GCF_FloatMenu_LoadIntoGiantCount>
   <GCF_FloatMenu_LoadIntoGiantSlider>将 {0} 装入 {1}...</GCF_FloatMenu_LoadIntoGiantSlider>
   <GCF_FloatMenu_LoadIntoGiantDisabled>无法将 {0} 装入 {1}：{2}</GCF_FloatMenu_LoadIntoGiantDisabled>
+  <GCF_Factory_ToggleRepairLabel>入坞维修</GCF_Factory_ToggleRepairLabel>
+  <GCF_Factory_ToggleRepairDesc>兵工厂空闲时，允许技师消耗钢铁逐部件修复停放在 7x7 装配坪上的己方载具（含断件全息重构）。</GCF_Factory_ToggleRepairDesc>
+  <GCF_Factory_InspectBuilding>正在制造：{0}（总进度 {1}%）</GCF_Factory_InspectBuilding>
+  <GCF_Factory_InspectActivePart>当前装配部件：{0}（{1}/{2} · {3}%）</GCF_Factory_InspectActivePart>
+  <GCF_Factory_InspectRepairing>正在入坞维修：{0} · {1}（{2}%，剩余受损部件 {3}）</GCF_Factory_InspectRepairing>
+  <GCF_Factory_InspectRepairReady>已停靠待修载具：{0}（受损/缺失部件 {1}）</GCF_Factory_InspectRepairReady>
+  <GCF_Factory_NoRepairSteel>缺少维修所需钢铁（需要 {0}）</GCF_Factory_NoRepairSteel>
+  <GCF_Factory_VehicleCompleted>{0} 已在 {1} 装配下线。</GCF_Factory_VehicleCompleted>
 </LanguageData>

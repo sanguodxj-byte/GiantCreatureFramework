@@ -78,6 +78,12 @@ public sealed class GiantArenaBridgeTools
         [ToolParameter(Description = "Board AI crew pawns into vehicle cockpit seats instead of relying on hostile autonomous fallback.")] bool boardCrewForVehicles = false,
         [ToolParameter(Description = "Explicit initial camera root size (0 = auto-frame both sides).")] float cameraRootSize = 0f,
         [ToolParameter(Description = "Render real-time melee weapon sprite-contact contours, 0.42f pawn hit discs, and hit/dodge burst markers.")] bool debugDrawMeleeContacts = false,
+        [ToolParameter(Description = "Optional output .mp4 path for mandatory battle audio+video recording (auto-generated when omitted).")] string? recordingOutputPath = null,
+        [ToolParameter(Description = "Optional ffmpeg path for mandatory battle audio+video recording.")] string? recordingFfmpegPath = null,
+        [ToolParameter(Description = "Output framerate for mandatory recording (default 60).")] int recordingFps = 60,
+        [ToolParameter(Description = "Opening face-off hold in seconds before battle ticks begin (default 1.5).")] float recordingIntroSeconds = 1.5f,
+        [ToolParameter(Description = "Maximum recorded battle duration in seconds (default 180).")] float recordingMaxMatchSeconds = 180f,
+        [ToolParameter(Description = "Seconds to continue recording after KO (default 5.0).")] float recordingPostKoSeconds = 5.0f,
         CancellationToken cancellationToken = default) =>
         ctx.MainThread.InvokeAsync<object>(() =>
         {
@@ -107,7 +113,13 @@ public sealed class GiantArenaBridgeTools
                 HideDevToolbar = hideDevToolbar,
                 BoardCrewForVehicles = boardCrewForVehicles,
                 CameraRootSize = cameraRootSize,
-                DebugDrawMeleeContacts = debugDrawMeleeContacts
+                DebugDrawMeleeContacts = debugDrawMeleeContacts,
+                RecordingOutputPath = recordingOutputPath ?? string.Empty,
+                RecordingFfmpegPath = recordingFfmpegPath ?? string.Empty,
+                RecordingFps = recordingFps,
+                RecordingIntroSeconds = recordingIntroSeconds,
+                RecordingMaxMatchSeconds = recordingMaxMatchSeconds,
+                RecordingPostKoSeconds = recordingPostKoSeconds
             };
 
             GiantArenaMatchState state = GiantArenaService.SetupMatch(cfg, out string error);
@@ -115,7 +127,8 @@ public sealed class GiantArenaBridgeTools
             {
                 success = string.IsNullOrEmpty(error),
                 error = string.IsNullOrEmpty(error) ? null : error,
-                state
+                state,
+                recording = GiantArenaVideoRecorder.GetStatus()
             };
         }, cancellationToken);
 
@@ -176,7 +189,8 @@ public sealed class GiantArenaBridgeTools
             {
                 success = string.IsNullOrEmpty(error),
                 error = string.IsNullOrEmpty(error) ? null : error,
-                state
+                state,
+                recording = GiantArenaVideoRecorder.GetStatus()
             };
         }, cancellationToken);
 
@@ -227,17 +241,48 @@ public sealed class GiantArenaBridgeTools
             return new
             {
                 success = true,
-                arenaActive = GiantArenaService.IsArenaActive
+                arenaActive = GiantArenaService.IsArenaActive,
+                recording = GiantArenaVideoRecorder.GetStatus()
+            };
+        }, cancellationToken);
+
+    [Tool(
+        "gcf_arena/configure_fighter",
+        Description = "Configure an active arena fighter's combat skills and worn apparel/weapon quality while paused before battle starts.",
+        ResultDescription = "Updated fighter configuration summary.")]
+    public Task<object> ConfigureFighter(
+        IRimBridgeContext ctx,
+        [ToolParameter(Description = "Pawn thingIDNumber from gcf_arena/get_match_state.")] int pawnThingId,
+        [ToolParameter(Description = "Optional Melee skill level (0-20).")] int? meleeSkill = null,
+        [ToolParameter(Description = "Optional Shooting skill level (0-20).")] int? shootingSkill = null,
+        [ToolParameter(Description = "Optional QualityCategory name (e.g. Legendary, Masterwork) applied to all worn apparel.")] string? apparelQuality = null,
+        [ToolParameter(Description = "Optional QualityCategory name (e.g. Legendary, Masterwork) applied to equipped weapons.")] string? weaponQuality = null,
+        CancellationToken cancellationToken = default) =>
+        ctx.MainThread.InvokeAsync<object>(() =>
+        {
+            bool ok = GiantArenaService.ConfigureArenaFighter(
+                pawnThingId,
+                meleeSkill,
+                shootingSkill,
+                apparelQuality ?? string.Empty,
+                weaponQuality ?? string.Empty,
+                out string summary,
+                out string error);
+            return new
+            {
+                success = ok,
+                summary,
+                error = string.IsNullOrEmpty(error) ? null : error
             };
         }, cancellationToken);
 
     [Tool(
         "gcf_arena/start_native_recording",
-        Description = "Start native 60fps in-process Vulkan-to-FFmpeg lockstep recording of the active Giant Arena match (1.00x real-time when fps*ticksPerFrame==60, with smooth camera tracking and automatic post-KO hold).",
+        Description = "Start mandatory 60fps in-process Vulkan + lockstep BGM/SFX audio-to-FFmpeg recording of the active Giant Arena match (1.00x real-time when fps*ticksPerFrame==60, with smooth camera tracking and automatic post-KO hold).",
         ResultDescription = "Start confirmation and initial recording status.")]
     public Task<object> StartNativeRecording(
         IRimBridgeContext ctx,
-        [ToolParameter(Description = "Absolute output .mp4 file path.")] string outputPath,
+        [ToolParameter(Description = "Optional output .mp4 file path (auto-generated when omitted).")] string outputPath = "",
         [ToolParameter(Description = "Optional path or command name for ffmpeg (defaults to GCF_FFMPEG_PATH / FFMPEG_PATH / PATH).")] string ffmpegPath = "",
         [ToolParameter(Description = "Output framerate (default 60 fps).")] int fps = 60,
         [ToolParameter(Description = "RimWorld simulation ticks stepped per rendered frame (default 1 => 60fps * 1 = 1.00x real-time).")] int ticksPerFrame = 1,

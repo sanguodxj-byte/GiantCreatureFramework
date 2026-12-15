@@ -24,6 +24,16 @@ namespace GiantCreatureFramework
 
         private static readonly FieldInfo ScreenshotModeActiveField =
             AccessTools.Field(typeof(ScreenshotModeHandler), "active");
+        private static readonly Func<Verse.Sound.Sample, float> SampleMappedVolumeGetter = CreateSampleFloatGetter("MappedVolumeMultiplier");
+        private static readonly Func<Verse.Sound.Sample, float> SampleContextVolumeGetter = CreateSampleFloatGetter("ContextVolumeMultiplier");
+
+        private static Func<Verse.Sound.Sample, float> CreateSampleFloatGetter(string propName)
+        {
+            MethodInfo m = AccessTools.PropertyGetter(typeof(Verse.Sound.Sample), propName);
+            return m != null
+                ? (Func<Verse.Sound.Sample, float>)Delegate.CreateDelegate(typeof(Func<Verse.Sound.Sample, float>), m, throwOnBindFailure: false)
+                : null;
+        }
 
         public static bool IsPatched => isPatched;
 
@@ -104,6 +114,23 @@ namespace GiantCreatureFramework
                 TryPatch(
                     AccessTools.Method(typeof(UnityEngine.ScreenCapture), "WritePendingScreenshots"),
                     postfix: nameof(ScreenCapture_WritePendingScreenshots_ArenaRecorder_Postfix));
+
+                // Lockstep BGM and SFX capture hooks for mandatory Arena video audio
+                TryPatch(
+                    AccessTools.Method(typeof(UnityEngine.AudioSource), "Play", new[] { typeof(double) }),
+                    postfix: nameof(AudioSource_Play_ArenaRecorder_Postfix));
+                TryPatch(
+                    AccessTools.Method(typeof(UnityEngine.AudioSource), nameof(UnityEngine.AudioSource.PlayOneShot), new[] { typeof(UnityEngine.AudioClip), typeof(float) }),
+                    postfix: nameof(AudioSource_PlayOneShot_ArenaRecorder_Postfix));
+                TryPatch(
+                    AccessTools.Method(typeof(UnityEngine.AudioSource), nameof(UnityEngine.AudioSource.Stop), Type.EmptyTypes),
+                    postfix: nameof(AudioSource_Stop_ArenaRecorder_Postfix));
+                TryPatch(
+                    AccessTools.Method(typeof(UnityEngine.AudioSource), nameof(UnityEngine.AudioSource.Pause), Type.EmptyTypes),
+                    prefix: nameof(AudioSource_Pause_ArenaRecorder_Prefix));
+                TryPatch(
+                    AccessTools.PropertyGetter(typeof(Verse.Sound.Sample), "Volume"),
+                    prefix: nameof(Sample_Volume_ArenaRecorder_Prefix));
 
                 // Clean-video social & speech MoteBubble suppression
                 TryPatch(
@@ -395,6 +422,59 @@ namespace GiantCreatureFramework
             {
                 GiantArenaVideoRecorder.OnEndOfRenderFrame();
             }
+        }
+
+        public static void AudioSource_Play_ArenaRecorder_Postfix(UnityEngine.AudioSource __instance)
+        {
+            if (GiantArenaAudioRecorder.IsCapturing)
+            {
+                GiantArenaAudioRecorder.NotifySourcePlay(__instance);
+            }
+        }
+
+        public static void AudioSource_PlayOneShot_ArenaRecorder_Postfix(UnityEngine.AudioSource __instance, UnityEngine.AudioClip clip, float volumeScale)
+        {
+            if (GiantArenaAudioRecorder.IsCapturing)
+            {
+                GiantArenaAudioRecorder.NotifySourcePlayOneShot(__instance, clip, volumeScale);
+            }
+        }
+
+        public static void AudioSource_Stop_ArenaRecorder_Postfix(UnityEngine.AudioSource __instance)
+        {
+            if (GiantArenaAudioRecorder.IsCapturing)
+            {
+                GiantArenaAudioRecorder.NotifySourceStop(__instance);
+            }
+        }
+
+        public static bool AudioSource_Pause_ArenaRecorder_Prefix()
+        {
+            return !GiantArenaAudioRecorder.IsCapturing;
+        }
+
+        public static bool Sample_Volume_ArenaRecorder_Prefix(Verse.Sound.Sample __instance, ref float __result)
+        {
+            if (!GiantArenaVideoRecorder.IsRecording || __instance?.subDef == null)
+            {
+                return true;
+            }
+            bool bypassPauseMute = __instance.subDef.muteWhenPaused && Current.ProgramState == ProgramState.Playing && Find.TickManager != null && Find.TickManager.Paused;
+            bool bypassSilentGamePrefs = Prefs.VolumeGame <= 0.001f && !__instance.IsAmbient
+                && (__instance.subDef.parentDef?.context == Verse.Sound.SoundContext.MapOnly || __instance.subDef.parentDef?.context == Verse.Sound.SoundContext.WorldOnly);
+            if (!bypassPauseMute && !bypassSilentGamePrefs)
+            {
+                return true;
+            }
+
+            float mapped = SampleMappedVolumeGetter != null ? SampleMappedVolumeGetter(__instance) : 1f;
+            float context = SampleContextVolumeGetter != null ? SampleContextVolumeGetter(__instance) : 1f;
+            if (context <= 0.001f && bypassSilentGamePrefs)
+            {
+                context = 0.85f;
+            }
+            __result = __instance.resolvedVolume * __instance.Info.volumeFactor * mapped * context;
+            return false;
         }
 
         public static bool MoteMaker_MakeInteractionBubble_Prefix(Pawn initiator, Pawn recipient, ref MoteBubble __result)

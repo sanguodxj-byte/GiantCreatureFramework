@@ -2225,8 +2225,11 @@ namespace GiantCreatureFramework
                     TerrainDef terrain = tg != null ? tg.TerrainAt(c) : null;
 
                     int vanillaDirectCost = 0;
+                    bool isFactoryWall = Building_GiantVehicleFactory.HasAnyBlockedFactoryWalls
+                        && Building_GiantVehicleFactory.IsBlockedWallCellAt(map, c);
                     if ((terrain != null && terrain.passability == Traversability.Impassable)
-                        || (edifice != null && edifice.def.passability == Traversability.Impassable))
+                        || (edifice != null && edifice.def.passability == Traversability.Impassable)
+                        || isFactoryWall)
                     {
                         vanillaDirectCost = GiantDestructionUtility.ImpassablePathCost;
                     }
@@ -2255,6 +2258,12 @@ namespace GiantCreatureFramework
                         out bool isHardBlocked,
                         out _,
                         out int breachDirectCost);
+
+                    if (isFactoryWall)
+                    {
+                        isHardBlocked = true;
+                        breachDirectCost = GiantDestructionUtility.ImpassablePathCost;
+                    }
 
                     directCosts[idx] = breachDirectCost;
 

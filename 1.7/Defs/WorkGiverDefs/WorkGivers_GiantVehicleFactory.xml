@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Defs>
+
+  <WorkGiverDef>
+    <defName>GCF_DoBillsVehicleFactory</defName>
+    <label>assemble vehicles at arsenal bay</label>
+    <giverClass>WorkGiver_DoBill</giverClass>
+    <workType>Crafting</workType>
+    <priorityInType>95</priorityInType>
+    <fixedBillGiverDefs>
+      <li>GCF_VehicleFactory</li>
+    </fixedBillGiverDefs>
+    <verb>assemble</verb>
+    <gerund>assembling vehicle at</gerund>
+    <requiredCapacities>
+      <li>Manipulation</li>
+    </requiredCapacities>
+    <prioritizeSustains>true</prioritizeSustains>
+  </WorkGiverDef>
+
+  <WorkGiverDef>
+    <defName>GCF_RepairGiantVehicleAtFactory</defName>
+    <label>repair docked vehicles at arsenal bay</label>
+    <giverClass>GiantCreatureFramework.WorkGiver_RepairGiantVehicleAtFactory</giverClass>
+    <workType>Crafting</workType>
+    <priorityInType>96</priorityInType>
+    <verb>repair</verb>
+    <gerund>repairing vehicle at</gerund>
+    <requiredCapacities>
+      <li>Manipulation</li>
+    </requiredCapacities>
+    <prioritizeSustains>true</prioritizeSustains>
+  </WorkGiverDef>
+
+</Defs>

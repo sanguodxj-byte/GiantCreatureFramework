@@ -89,6 +89,7 @@ namespace GiantCreatureFramework
         private static FieldInfo mhWeaponActiveMoveField;
 
         public static bool IsArenaActive => arenaActive && activeMap != null && Current.ProgramState == ProgramState.Playing;
+        internal static int ActiveMatchId => activeMatchId;
         public static bool IsCleanVideoMode => IsArenaActive && cleanVideoMode;
         public static bool IsCinematicHudOnly => IsArenaActive && cinematicHudOnly;
         public static bool IsMatchConcluded => IsArenaActive && (matchStatus == GiantArenaMatchStatus.Finished || matchStatus == GiantArenaMatchStatus.Draw);
@@ -213,6 +214,8 @@ namespace GiantCreatureFramework
             GiantBossHealthBarHUD.IsDrawingArenaVersusHud = false;
             GiantFootprintMapComponent.GlobalDebugDrawMeleeContacts = GiantCreatureFrameworkMod.Settings.DrawMeleeContacts;
             GiantArenaVideoRecorder.ForceAbortForReset();
+            GiantArenaAudioRecorder.RestoreMusicManagerState();
+            GiantArenaAudioRecorder.ClearDecodeCaches();
             HarmonyPatches_GiantArena.SetScreenshotModeActive(false);
             HarmonyPatches_GiantArena.EnsureUnpatched();
         }
@@ -400,6 +403,17 @@ namespace GiantCreatureFramework
 
             GiantArenaMatchConfig cfg = (rawConfig ?? new GiantArenaMatchConfig()).Clone();
             cfg.NormalizeInPlace();
+
+            if (GiantArenaVideoRecorder.IsRecording)
+            {
+                GiantArenaVideoRecorder.StopRecording(waitForFlush: true);
+            }
+
+            if (!GiantArenaVideoRecorder.ValidateRecordingPrerequisites(cfg.RecordingFfmpegPath, out string resolvedFfmpeg, out string recPrereqErr))
+            {
+                error = recPrereqErr;
+                return GetMatchState();
+            }
 
             bool sideAIsRaid = cfg.SideARaidPoints > 0f;
             bool sideBIsRaid = cfg.SideBRaidPoints > 0f;
@@ -589,12 +603,23 @@ namespace GiantCreatureFramework
                 Find.TickManager.CurTimeSpeed = cfg.StartPaused ? TimeSpeed.Paused : TimeSpeed.Normal;
             }
 
+            GiantArenaVideoRecorder.ArmMandatoryRecordingForMatch(activeMatchId, cfg, resolvedFfmpeg);
+            if (!cfg.StartPaused)
+            {
+                if (!GiantArenaVideoRecorder.EnsureMandatoryRecordingStarted(out string recStartErr))
+                {
+                    error = recStartErr;
+                    Log.Error($"[GCF_ARENA_SETUP] Mandatory recording failed to start: {recStartErr}");
+                }
+            }
+
             GiantArenaMatchState state = GetMatchState();
             Log.Message(
                 $"[GCF_ARENA_SETUP] matchId={state.MatchId} preset={state.Preset} " +
                 $"sideA={cfg.SideAKind}x{sideAPawns.Count}({facA?.def?.defName}) " +
                 $"sideB={cfg.SideBKind}x{sideBPawns.Count}({facB?.def?.defName}) " +
                 $"mutuallyHostile={state.FactionsMutuallyHostile} paused={state.Paused} " +
+                $"mandatoryRecActive={state.RecordingActive} video='{state.RecordingOutputPath}' " +
                 $"cam=({state.RecommendedCamera.CenterX:F1},{state.RecommendedCamera.CenterZ:F1},size={state.RecommendedCamera.RootSize:F1})");
             return state;
         }
@@ -623,6 +648,19 @@ namespace GiantCreatureFramework
             }
 
             cfg ??= new GiantArenaMatchConfig();
+            cfg.NormalizeInPlace();
+
+            if (GiantArenaVideoRecorder.IsRecording)
+            {
+                GiantArenaVideoRecorder.StopRecording(waitForFlush: true);
+            }
+
+            if (!GiantArenaVideoRecorder.ValidateRecordingPrerequisites(cfg.RecordingFfmpegPath, out string resolvedFfmpeg, out string recPrereqErr))
+            {
+                error = recPrereqErr;
+                return GetMatchState();
+            }
+
             if (!savedSettingsCaptured)
             {
                 savedShowColonistBar = Find.PlaySettings?.showColonistBar ?? true;
@@ -732,6 +770,16 @@ namespace GiantCreatureFramework
                 Find.TickManager.CurTimeSpeed = cfg.StartPaused ? TimeSpeed.Paused : TimeSpeed.Normal;
             }
 
+            GiantArenaVideoRecorder.ArmMandatoryRecordingForMatch(activeMatchId, cfg, resolvedFfmpeg);
+            if (!cfg.StartPaused)
+            {
+                if (!GiantArenaVideoRecorder.EnsureMandatoryRecordingStarted(out string recStartErr))
+                {
+                    error = recStartErr;
+                    Log.Error($"[GCF_ARENA_BIND] Mandatory recording failed to start: {recStartErr}");
+                }
+            }
+
             return GetMatchState();
         }
 
@@ -757,6 +805,10 @@ namespace GiantCreatureFramework
 
         public static void StopArena(bool restoreSettings = true)
         {
+            if (GiantArenaVideoRecorder.IsRecording)
+            {
+                GiantArenaVideoRecorder.StopRecording(waitForFlush: true);
+            }
             ResetStaticState();
             if (restoreSettings && savedSettingsCaptured)
             {
@@ -1235,7 +1287,113 @@ namespace GiantCreatureFramework
                 : (sideBPawns.Count > 0 ? sumHpB / sideBPawns.Count : 0f);
             state.MinCrossSideDistance = ComputeMinCrossSideDistance();
             state.RecommendedCamera = ComputeRecommendedCamera();
+            GiantArenaVideoRecorder.PopulateMatchStateRecordingFields(state);
             return state;
+        }
+
+        public static bool ConfigureArenaFighter(
+            int pawnThingId,
+            int? meleeSkill,
+            int? shootingSkill,
+            string apparelQuality,
+            string weaponQuality,
+            out string summary,
+            out string error)
+        {
+            summary = string.Empty;
+            error = string.Empty;
+            if (!IsArenaActive || activeMap == null)
+            {
+                error = "Giant Arena is not active.";
+                return false;
+            }
+
+            Pawn target = FindArenaPawnById(pawnThingId);
+            if (target == null)
+            {
+                error = $"Arena fighter with thingId {pawnThingId} not found.";
+                return false;
+            }
+
+            var applied = new List<string>(8);
+            if (meleeSkill.HasValue && target.skills != null)
+            {
+                SkillRecord rec = target.skills.GetSkill(SkillDefOf.Melee);
+                if (rec != null && !rec.TotallyDisabled)
+                {
+                    rec.Level = Mathf.Clamp(meleeSkill.Value, 0, 20);
+                    applied.Add($"Melee={rec.Level}");
+                }
+            }
+            if (shootingSkill.HasValue && target.skills != null)
+            {
+                SkillRecord rec = target.skills.GetSkill(SkillDefOf.Shooting);
+                if (rec != null && !rec.TotallyDisabled)
+                {
+                    rec.Level = Mathf.Clamp(shootingSkill.Value, 0, 20);
+                    applied.Add($"Shooting={rec.Level}");
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(apparelQuality))
+            {
+                if (!Enum.TryParse<QualityCategory>(apparelQuality.Trim(), ignoreCase: true, out QualityCategory aq))
+                {
+                    error = $"Invalid apparelQuality '{apparelQuality}'.";
+                    return false;
+                }
+                List<Apparel> worn = target.apparel?.WornApparel;
+                if (worn != null)
+                {
+                    for (int i = 0; i < worn.Count; i++)
+                    {
+                        CompQuality cq = worn[i]?.TryGetComp<CompQuality>();
+                        if (cq != null)
+                        {
+                            cq.SetQuality(aq, ArtGenerationContext.Colony);
+                            applied.Add($"{worn[i].def.defName}={aq}");
+                        }
+                    }
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(weaponQuality))
+            {
+                if (!Enum.TryParse<QualityCategory>(weaponQuality.Trim(), ignoreCase: true, out QualityCategory wq))
+                {
+                    error = $"Invalid weaponQuality '{weaponQuality}'.";
+                    return false;
+                }
+                List<ThingWithComps> eqs = target.equipment?.AllEquipmentListForReading;
+                if (eqs != null)
+                {
+                    for (int i = 0; i < eqs.Count; i++)
+                    {
+                        CompQuality cq = eqs[i]?.TryGetComp<CompQuality>();
+                        if (cq != null)
+                        {
+                            cq.SetQuality(wq, ArtGenerationContext.Colony);
+                            applied.Add($"{eqs[i].def.defName}={wq}");
+                        }
+                    }
+                }
+            }
+
+            summary = $"{target.LabelShortCap}({target.thingIDNumber}): {string.Join(", ", applied)}";
+            return true;
+        }
+
+        private static Pawn FindArenaPawnById(int pawnThingId)
+        {
+            for (int i = 0; i < sideAPawns.Count; i++)
+            {
+                if (sideAPawns[i] != null && sideAPawns[i].thingIDNumber == pawnThingId) return sideAPawns[i];
+            }
+            for (int i = 0; i < sideBPawns.Count; i++)
+            {
+                if (sideBPawns[i] != null && sideBPawns[i].thingIDNumber == pawnThingId) return sideBPawns[i];
+            }
+            return null;
         }
 
         public static bool ShouldUseArmyAggregateBar(GiantArenaSide side)
@@ -1431,6 +1589,13 @@ namespace GiantCreatureFramework
             if (matchStatus == GiantArenaMatchStatus.Ready && nowTick > matchStartTick)
             {
                 matchStatus = GiantArenaMatchStatus.Fighting;
+                if (GiantArenaVideoRecorder.IsMandatoryRecordingPendingForMatch(activeMatchId))
+                {
+                    if (!GiantArenaVideoRecorder.EnsureMandatoryRecordingStarted(out string autoRecErr))
+                    {
+                        Log.Error($"[GCF_ARENA_REC] Auto-start mandatory recording on tick advance failed: {autoRecErr}");
+                    }
+                }
             }
 
             // Evaluate victory / draw conditions
@@ -2661,6 +2826,15 @@ namespace GiantCreatureFramework
                 if (!HarmonyPatches_GiantArena.IsScreenshotModeActive())
                 {
                     HarmonyPatches_GiantArena.SetScreenshotModeActive(true);
+                }
+            }
+            if (GiantArenaVideoRecorder.IsMandatoryRecordingPendingForMatch(GiantArenaService.ActiveMatchId)
+                && Find.TickManager != null
+                && !Find.TickManager.Paused)
+            {
+                if (!GiantArenaVideoRecorder.EnsureMandatoryRecordingStarted(out string autoRecErr))
+                {
+                    Log.Error($"[GCF_ARENA_REC] Auto-start mandatory recording on unpause failed: {autoRecErr}");
                 }
             }
             GiantArenaVideoRecorder.OnUpdateFrame();

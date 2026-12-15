@@ -30,6 +30,7 @@ namespace GiantCreatureFramework
 
     public sealed class GiantArenaRecordingStatus
     {
+        public bool MandatoryRecording { get; set; } = true;
         public bool Recording { get; set; }
         public bool Finished { get; set; }
         public bool Succeeded { get; set; }
@@ -47,14 +48,22 @@ namespace GiantCreatureFramework
         public string WinnerSide { get; set; } = string.Empty;
         public float SideAHp { get; set; }
         public float SideBHp { get; set; }
+        public bool AudioEnabled { get; set; } = true;
+        public int AudioSampleRate { get; set; } = GiantArenaAudioRecorder.OutputSampleRate;
+        public int AudioChannels { get; set; } = GiantArenaAudioRecorder.OutputChannels;
+        public string AudioBgmTrack { get; set; } = string.Empty;
+        public int AudioMusicEvents { get; set; }
+        public int AudioSfxEvents { get; set; }
+        public float AudioPeakAmplitude { get; set; }
+        public float AudioRmsLevel { get; set; }
+        public string AudioWarning { get; set; } = string.Empty;
         public string Error { get; set; } = string.Empty;
     }
 
     /// <summary>
-    /// High-framerate (60fps native 1.00x) in-process Vulkan/Waylith framebuffer-to-FFmpeg
-    /// video recorder for Giant Arena matches. Reads raw top-down RGBA directly from
-    /// ScreenCaptureBackend.Current and streams to ffmpeg stdin on a background thread with
-    /// zero PNG encoding overhead and zero temporary disk frames.
+    /// Mandatory lockstep Vulkan/Waylith framebuffer + BGM/SFX audio-to-FFmpeg recorder for
+    /// Giant Arena matches. Reads raw top-down RGBA directly from ScreenCaptureBackend.Current
+    /// and mixes lockstep stereo PCM (music + sound effects) for exact A/V muxing into MP4.
     /// </summary>
     public static class GiantArenaVideoRecorder
     {
@@ -66,6 +75,13 @@ namespace GiantCreatureFramework
         private static string lastError = string.Empty;
 
         private static GiantArenaRecordingRequest activeReq;
+        private static GiantArenaRecordingRequest pendingMandatoryReq;
+        private static int pendingMandatoryMatchId = -1;
+        private static int recordedMatchId = -1;
+        private static string tempVideoMp4Path = string.Empty;
+        private static string tempAudioPcmPath = string.Empty;
+        private static GiantArenaAudioTelemetry lastFinishedAudioTelemetry = new GiantArenaAudioTelemetry();
+
         private static bool waitingForReadback;
         private static int missedReadbackFrames;
         private static int introFramesRemaining;
@@ -196,6 +212,187 @@ namespace GiantCreatureFramework
             return string.Empty;
         }
 
+        public static bool ValidateRecordingPrerequisites(string requestedFfmpegPath, out string resolvedFfmpegPath, out string error)
+        {
+            resolvedFfmpegPath = string.Empty;
+            error = string.Empty;
+            if (ScreenCaptureBackend.Current == null)
+            {
+                error = "Mandatory arena recording requires an active ScreenCaptureBackend (headless backend cannot capture battle video).";
+                return false;
+            }
+            resolvedFfmpegPath = ResolveFfmpegPath(requestedFfmpegPath);
+            if (string.IsNullOrEmpty(resolvedFfmpegPath))
+            {
+                error = string.IsNullOrWhiteSpace(requestedFfmpegPath)
+                    ? "Mandatory arena recording requires ffmpeg. Pass RecordingFfmpegPath, set GCF_FFMPEG_PATH or FFMPEG_PATH, or add ffmpeg to PATH."
+                    : $"Mandatory arena recording requires ffmpeg, but executable was not found at '{requestedFfmpegPath}'.";
+                return false;
+            }
+            return true;
+        }
+
+        public static string ResolveDefaultOutputPath(GiantArenaMatchConfig cfg)
+        {
+            string baseDir = ResolveDefaultOutputDirectory();
+            string sideA = SanitizePathToken(string.IsNullOrWhiteSpace(cfg?.SideAKind) ? "SideA" : cfg.SideAKind);
+            string sideB = SanitizePathToken(string.IsNullOrWhiteSpace(cfg?.SideBKind) ? "SideB" : cfg.SideBKind);
+            string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
+            return Path.Combine(baseDir, $"Arena_{sideA}_vs_{sideB}_{stamp}.mp4");
+        }
+
+        private static string ResolveDefaultOutputDirectory()
+        {
+            string envDir = Environment.GetEnvironmentVariable("GCF_ARENA_VIDEO_DIR");
+            if (!string.IsNullOrWhiteSpace(envDir))
+            {
+                return Path.GetFullPath(envDir.Trim().Trim('"'));
+            }
+
+            string saveData = GenFilePaths.SaveDataFolderPath;
+            if (!string.IsNullOrWhiteSpace(saveData) && !IsSystemCDrivePath(saveData))
+            {
+                return Path.Combine(saveData, "ArenaVideos");
+            }
+
+            try
+            {
+                string asmLoc = typeof(GiantArenaVideoRecorder).Assembly.Location;
+                if (!string.IsNullOrWhiteSpace(asmLoc) && !IsSystemCDrivePath(asmLoc))
+                {
+                    DirectoryInfo dir = Directory.GetParent(asmLoc);
+                    while (dir != null && !string.Equals(dir.Name, "Mods", StringComparison.OrdinalIgnoreCase))
+                    {
+                        dir = dir.Parent;
+                    }
+                    if (dir?.Parent != null)
+                    {
+                        return Path.Combine(dir.Parent.FullName, "ArenaVideos");
+                    }
+                    string asmDir = Path.GetDirectoryName(asmLoc);
+                    if (!string.IsNullOrEmpty(asmDir))
+                    {
+                        return Path.Combine(asmDir, "ArenaVideos");
+                    }
+                }
+            }
+            catch
+            {
+            }
+
+            if (!string.IsNullOrWhiteSpace(Application.dataPath) && !IsSystemCDrivePath(Application.dataPath))
+            {
+                return Path.Combine(Application.dataPath, "ArenaVideos");
+            }
+
+            return Path.Combine(string.IsNullOrWhiteSpace(saveData) ? Environment.CurrentDirectory : saveData, "ArenaVideos");
+        }
+
+        private static bool IsSystemCDrivePath(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                return false;
+            }
+            string root = Path.GetPathRoot(path.Trim());
+            return !string.IsNullOrEmpty(root) && root.StartsWith("C:", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static string SanitizePathToken(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                return "Unit";
+            }
+            char[] invalid = Path.GetInvalidFileNameChars();
+            var chars = new char[raw.Length];
+            int count = 0;
+            for (int i = 0; i < raw.Length; i++)
+            {
+                char c = raw[i];
+                bool bad = char.IsWhiteSpace(c) || c == ':' || c == '/' || c == '\\';
+                if (!bad)
+                {
+                    for (int j = 0; j < invalid.Length; j++)
+                    {
+                        if (c == invalid[j])
+                        {
+                            bad = true;
+                            break;
+                        }
+                    }
+                }
+                chars[count++] = bad ? '_' : c;
+            }
+            string clean = new string(chars, 0, count).Trim('_');
+            return string.IsNullOrEmpty(clean) ? "Unit" : clean;
+        }
+
+        internal static void ArmMandatoryRecordingForMatch(int matchId, GiantArenaMatchConfig cfg, string resolvedFfmpegPath)
+        {
+            string outPath = !string.IsNullOrWhiteSpace(cfg?.RecordingOutputPath)
+                ? Path.GetFullPath(cfg.RecordingOutputPath.Trim().Trim('"'))
+                : ResolveDefaultOutputPath(cfg);
+
+            var armed = new GiantArenaRecordingRequest
+            {
+                OutputPath = outPath,
+                FfmpegPath = resolvedFfmpegPath ?? cfg?.RecordingFfmpegPath ?? string.Empty,
+                Fps = cfg?.RecordingFps ?? 60,
+                TicksPerFrame = cfg?.RecordingTicksPerFrame ?? 1,
+                IntroSeconds = cfg?.RecordingIntroSeconds ?? 1.5f,
+                MaxMatchSeconds = cfg?.RecordingMaxMatchSeconds ?? 180f,
+                PostKoSeconds = cfg?.RecordingPostKoSeconds ?? 5.0f,
+                TrackCamera = true,
+                CameraSmooth = 0.07f,
+                CameraPadding = 10.5f,
+                CameraMinSize = 16f,
+                CameraMaxSize = 44f,
+                Crf = cfg?.RecordingCrf ?? 17
+            };
+
+            lock (StateLock)
+            {
+                pendingMandatoryMatchId = matchId;
+                pendingMandatoryReq = armed;
+                if (recordedMatchId == matchId)
+                {
+                    recordedMatchId = -1;
+                }
+            }
+        }
+
+        internal static bool IsMandatoryRecordingPendingForMatch(int matchId)
+        {
+            lock (StateLock)
+            {
+                return matchId > 0
+                    && !recording
+                    && pendingMandatoryMatchId == matchId
+                    && pendingMandatoryReq != null
+                    && recordedMatchId != matchId;
+            }
+        }
+
+        internal static bool EnsureMandatoryRecordingStarted(out string error)
+        {
+            error = string.Empty;
+            GiantArenaRecordingRequest reqToStart;
+            lock (StateLock)
+            {
+                if (recording)
+                {
+                    return true;
+                }
+                if (pendingMandatoryReq == null || pendingMandatoryMatchId != GiantArenaService.ActiveMatchId || recordedMatchId == GiantArenaService.ActiveMatchId)
+                {
+                    return false;
+                }
+                reqToStart = pendingMandatoryReq;
+            }
+            return StartRecording(reqToStart, out error);
+        }
+
         public static bool StartRecording(GiantArenaRecordingRequest req, out string error)
         {
             error = string.Empty;
@@ -209,25 +406,29 @@ namespace GiantCreatureFramework
                 error = "Giant Arena is not active. Call setup_match before start_native_recording.";
                 return false;
             }
-            if (ScreenCaptureBackend.Current == null)
+
+            req ??= new GiantArenaRecordingRequest();
+            if (string.IsNullOrWhiteSpace(req.OutputPath))
             {
-                error = "UnityStubs.Rendering.ScreenCaptureBackend.Current is null (headless backend cannot capture frames).";
-                return false;
+                lock (StateLock)
+                {
+                    if (!string.IsNullOrWhiteSpace(pendingMandatoryReq?.OutputPath))
+                    {
+                        req.OutputPath = pendingMandatoryReq.OutputPath;
+                    }
+                }
+                if (string.IsNullOrWhiteSpace(req.OutputPath))
+                {
+                    req.OutputPath = ResolveDefaultOutputPath(GiantArenaService.LastConfig);
+                }
             }
-            if (req == null || string.IsNullOrWhiteSpace(req.OutputPath))
+
+            if (!ValidateRecordingPrerequisites(req.FfmpegPath, out string ffmpegPath, out error))
             {
-                error = "OutputPath is required.";
-                return false;
-            }
-            string ffmpegPath = ResolveFfmpegPath(req.FfmpegPath);
-            if (string.IsNullOrEmpty(ffmpegPath))
-            {
-                error = string.IsNullOrWhiteSpace(req.FfmpegPath)
-                    ? "ffmpeg executable not found. Pass FfmpegPath, set GCF_FFMPEG_PATH or FFMPEG_PATH, or add ffmpeg to PATH."
-                    : $"ffmpeg executable not found at '{req.FfmpegPath}'.";
                 return false;
             }
 
+            req.OutputPath = Path.GetFullPath(req.OutputPath.Trim().Trim('"'));
             string outDir = Path.GetDirectoryName(req.OutputPath);
             if (!string.IsNullOrEmpty(outDir))
             {
@@ -235,13 +436,17 @@ namespace GiantCreatureFramework
             }
 
             req.FfmpegPath = ffmpegPath;
-            req.Fps = Mathf.Clamp(req.Fps, 15, 60);
-            req.TicksPerFrame = Mathf.Clamp(req.TicksPerFrame, 1, 12);
+            req.Fps = Mathf.Clamp(req.Fps <= 0 ? 60 : req.Fps, 15, 60);
+            req.TicksPerFrame = Mathf.Clamp(req.TicksPerFrame <= 0 ? 1 : req.TicksPerFrame, 1, 12);
             req.IntroSeconds = Mathf.Clamp(req.IntroSeconds, 0f, 10f);
-            req.MaxMatchSeconds = Mathf.Clamp(req.MaxMatchSeconds, 5f, 600f);
+            req.MaxMatchSeconds = Mathf.Clamp(req.MaxMatchSeconds <= 0f ? 180f : req.MaxMatchSeconds, 5f, 600f);
             req.PostKoSeconds = Mathf.Clamp(req.PostKoSeconds, 0f, 30f);
-            req.CameraSmooth = Mathf.Clamp(req.CameraSmooth, 0.01f, 1.0f);
-            req.Crf = Mathf.Clamp(req.Crf, 12, 28);
+            req.CameraSmooth = Mathf.Clamp(req.CameraSmooth <= 0f ? 0.07f : req.CameraSmooth, 0.01f, 1.0f);
+            req.Crf = Mathf.Clamp(req.Crf <= 0 ? 17 : req.Crf, 12, 28);
+
+            string uniqueTag = DateTime.UtcNow.ToString("yyyyMMddHHmmssfff");
+            string videoTmp = req.OutputPath + $".gcf_v_{uniqueTag}.mp4";
+            string audioTmp = req.OutputPath + $".gcf_a_{uniqueTag}.pcm";
 
             // Pause RimWorld's realtime tick loop so we advance strictly ticksPerFrame per rendered frame
             if (Find.TickManager != null)
@@ -260,9 +465,20 @@ namespace GiantCreatureFramework
                 maxRootSize: req.CameraMaxSize,
                 dtSeconds: 1f / Mathf.Max(1, req.Fps));
 
+            if (!GiantArenaAudioRecorder.BeginCapture(audioTmp, ffmpegPath, out string audioErr))
+            {
+                GiantBossHealthBarHUD.ManualStepMode = false;
+                error = audioErr;
+                return false;
+            }
+
             lock (StateLock)
             {
                 activeReq = req;
+                recordedMatchId = GiantArenaService.ActiveMatchId;
+                tempVideoMp4Path = videoTmp;
+                tempAudioPcmPath = audioTmp;
+                lastFinishedAudioTelemetry = new GiantArenaAudioTelemetry();
                 recording = true;
                 finished = false;
                 succeeded = false;
@@ -286,9 +502,11 @@ namespace GiantCreatureFramework
 
             float speed = (req.TicksPerFrame * req.Fps) / 60f;
             EnsureWaylithRenderWakeForCapture(restoreWindow: true);
+            GiantArenaAudioTelemetry audioInit = GiantArenaAudioRecorder.GetTelemetry();
             Log.Message(
-                $"[GCF_ARENA_REC] Started native recording -> '{req.OutputPath}' " +
+                $"[GCF_ARENA_REC] Started mandatory audio+video recording -> '{req.OutputPath}' " +
                 $"({req.Fps}fps, {req.TicksPerFrame} tick/frame = {speed:F2}x real-time, " +
+                $"audio={audioInit.SampleRate}Hz/{audioInit.Channels}ch bgm='{audioInit.BgmTrack}', " +
                 $"intro={req.IntroSeconds:F1}s, postKO={req.PostKoSeconds:F1}s, max={req.MaxMatchSeconds:F0}s)");
             return true;
         }
@@ -306,23 +524,58 @@ namespace GiantCreatureFramework
         {
             if (recording || encoderThread != null)
             {
-                FinishRecordingInternal(markSuccess: false, waitForFlush: false);
+                if (totalFramesCaptured > 0)
+                {
+                    FinishRecordingInternal(markSuccess: string.IsNullOrEmpty(lastError), waitForFlush: true);
+                }
+                else
+                {
+                    FinishRecordingInternal(markSuccess: false, waitForFlush: false);
+                }
+            }
+            lock (StateLock)
+            {
+                pendingMandatoryMatchId = -1;
+                pendingMandatoryReq = null;
+            }
+        }
+
+        internal static void PopulateMatchStateRecordingFields(GiantArenaMatchState state)
+        {
+            if (state == null)
+            {
+                return;
+            }
+            GiantArenaAudioTelemetry audio = recording ? GiantArenaAudioRecorder.GetTelemetry() : lastFinishedAudioTelemetry;
+            lock (StateLock)
+            {
+                state.MandatoryRecording = true;
+                state.RecordingActive = recording;
+                state.RecordingFinished = finished;
+                state.RecordingSucceeded = succeeded;
+                state.RecordingOutputPath = activeReq?.OutputPath ?? pendingMandatoryReq?.OutputPath ?? string.Empty;
+                state.RecordingBgmTrack = audio?.BgmTrack ?? string.Empty;
+                state.RecordingMusicEvents = audio?.MusicEventsCaptured ?? 0;
+                state.RecordingSfxEvents = audio?.SfxEventsCaptured ?? 0;
+                state.RecordingError = lastError;
             }
         }
 
         public static GiantArenaRecordingStatus GetStatus()
         {
             GiantArenaMatchState match = GiantArenaService.GetMatchState();
+            GiantArenaAudioTelemetry audio = recording ? GiantArenaAudioRecorder.GetTelemetry() : lastFinishedAudioTelemetry;
             lock (StateLock)
             {
-                int fps = activeReq?.Fps ?? 60;
-                int tpf = activeReq?.TicksPerFrame ?? 1;
+                int fps = activeReq?.Fps ?? pendingMandatoryReq?.Fps ?? 60;
+                int tpf = activeReq?.TicksPerFrame ?? pendingMandatoryReq?.TicksPerFrame ?? 1;
                 return new GiantArenaRecordingStatus
                 {
+                    MandatoryRecording = true,
                     Recording = recording,
                     Finished = finished,
                     Succeeded = succeeded,
-                    OutputPath = activeReq?.OutputPath ?? string.Empty,
+                    OutputPath = activeReq?.OutputPath ?? pendingMandatoryReq?.OutputPath ?? string.Empty,
                     Fps = fps,
                     TicksPerFrame = tpf,
                     PlaybackSpeed = (tpf * fps) / 60f,
@@ -336,6 +589,15 @@ namespace GiantCreatureFramework
                     WinnerSide = match.WinnerSide,
                     SideAHp = match.SideATotalHealthPercent,
                     SideBHp = match.SideBTotalHealthPercent,
+                    AudioEnabled = true,
+                    AudioSampleRate = audio?.SampleRate ?? GiantArenaAudioRecorder.OutputSampleRate,
+                    AudioChannels = audio?.Channels ?? GiantArenaAudioRecorder.OutputChannels,
+                    AudioBgmTrack = audio?.BgmTrack ?? string.Empty,
+                    AudioMusicEvents = audio?.MusicEventsCaptured ?? 0,
+                    AudioSfxEvents = audio?.SfxEventsCaptured ?? 0,
+                    AudioPeakAmplitude = audio?.PeakAmplitude ?? 0f,
+                    AudioRmsLevel = audio?.RmsLevel ?? 0f,
+                    AudioWarning = audio?.LastAudioWarning ?? string.Empty,
                     Error = lastError
                 };
             }
@@ -527,6 +789,7 @@ namespace GiantCreatureFramework
             }
 
             totalFramesCaptured++;
+            GiantArenaAudioRecorder.CaptureVideoFrameAudio(totalFramesCaptured, activeReq.Fps);
 
             if (introFramesRemaining > 0)
             {
@@ -563,7 +826,7 @@ namespace GiantCreatureFramework
                     $"-y -f rawvideo -pix_fmt rgba -s {width}x{height} -r {activeReq.Fps} -i - " +
                     $"-vf \"scale=trunc(iw/2)*2:trunc(ih/2)*2\" " +
                     $"-c:v libx264 -preset fast -crf {activeReq.Crf} -pix_fmt yuv420p -movflags +faststart " +
-                    $"\"{activeReq.OutputPath}\"";
+                    $"\"{tempVideoMp4Path}\"";
 
                 var psi = new ProcessStartInfo
                 {
@@ -649,6 +912,11 @@ namespace GiantCreatureFramework
             BlockingCollection<byte[]> qToClose;
             Thread threadToWait;
             Process procToWait;
+            string videoTmp;
+            string audioTmp;
+            string finalOutPath;
+            string ffmpegExe;
+            int capturedFrames;
 
             lock (StateLock)
             {
@@ -657,9 +925,16 @@ namespace GiantCreatureFramework
                 qToClose = frameQueue;
                 threadToWait = encoderThread;
                 procToWait = ffmpegProc;
+                videoTmp = tempVideoMp4Path;
+                audioTmp = tempAudioPcmPath;
+                finalOutPath = activeReq?.OutputPath ?? string.Empty;
+                ffmpegExe = activeReq?.FfmpegPath ?? string.Empty;
+                capturedFrames = totalFramesCaptured;
                 frameQueue = null;
                 encoderThread = null;
                 ffmpegProc = null;
+                tempVideoMp4Path = string.Empty;
+                tempAudioPcmPath = string.Empty;
             }
 
             GiantBossHealthBarHUD.ManualStepMode = false;
@@ -690,28 +965,149 @@ namespace GiantCreatureFramework
                 catch { }
             }
 
-            bool ok = markSuccess && string.IsNullOrEmpty(lastError);
+            GiantArenaAudioTelemetry audioTel;
+            if (waitForFlush && capturedFrames > 0)
+            {
+                string finishedPcm = GiantArenaAudioRecorder.FinishCaptureAndGetPcmPath(out audioTel);
+                if (!string.IsNullOrEmpty(finishedPcm))
+                {
+                    audioTmp = finishedPcm;
+                }
+            }
+            else
+            {
+                GiantArenaAudioRecorder.AbortCaptureAndDeleteTemp();
+                audioTel = GiantArenaAudioRecorder.GetTelemetry();
+            }
+
+            bool ok = markSuccess && string.IsNullOrEmpty(lastError) && capturedFrames > 0;
             if (procToWait != null && procToWait.HasExited && procToWait.ExitCode != 0 && ok)
             {
                 ok = false;
                 lock (StateLock)
                 {
-                    lastError = $"ffmpeg exited with code {procToWait.ExitCode}: {ffmpegStderrTail}";
+                    lastError = $"ffmpeg video pass exited with code {procToWait.ExitCode}: {ffmpegStderrTail}";
                 }
             }
 
             try { procToWait?.Dispose(); } catch { }
             try { qToClose?.Dispose(); } catch { }
 
+            if (ok && waitForFlush)
+            {
+                if (!MuxVideoAndAudioToMp4(ffmpegExe, videoTmp, audioTmp, finalOutPath, out string muxErr))
+                {
+                    ok = false;
+                    lock (StateLock)
+                    {
+                        lastError = muxErr;
+                    }
+                }
+            }
+
+            TryDeleteTempFile(videoTmp);
+            TryDeleteTempFile(audioTmp);
+
             lock (StateLock)
             {
+                lastFinishedAudioTelemetry = audioTel ?? new GiantArenaAudioTelemetry();
                 succeeded = ok;
                 finished = true;
             }
 
             Log.Message(
-                $"[GCF_ARENA_REC] Finished native recording: ok={ok} frames={totalFramesCaptured} " +
-                $"encoded={totalFramesEncoded} file='{activeReq?.OutputPath}' err='{lastError}'");
+                $"[GCF_ARENA_REC] Finished mandatory audio+video recording: ok={ok} frames={capturedFrames} " +
+                $"encoded={totalFramesEncoded} bgm='{audioTel?.BgmTrack}' musicEvents={audioTel?.MusicEventsCaptured ?? 0} " +
+                $"sfxEvents={audioTel?.SfxEventsCaptured ?? 0} audioPeak={audioTel?.PeakAmplitude ?? 0f:F3} " +
+                $"audioRms={audioTel?.RmsLevel ?? 0f:F4} file='{finalOutPath}' err='{lastError}'");
+        }
+
+        private static bool MuxVideoAndAudioToMp4(
+            string ffmpegPath,
+            string videoTmpPath,
+            string audioPcmPath,
+            string finalOutputPath,
+            out string error)
+        {
+            error = string.Empty;
+            if (string.IsNullOrWhiteSpace(ffmpegPath) || !File.Exists(videoTmpPath) || !File.Exists(audioPcmPath))
+            {
+                error = $"Missing mux input (videoExists={File.Exists(videoTmpPath)}, audioExists={File.Exists(audioPcmPath)}).";
+                return false;
+            }
+
+            try
+            {
+                // Pure container copy + AAC encode with zero -af signal processing filters
+                string muxArgs =
+                    $"-y -i \"{videoTmpPath}\" " +
+                    $"-f f32le -ar {GiantArenaAudioRecorder.OutputSampleRate} -ac {GiantArenaAudioRecorder.OutputChannels} -i \"{audioPcmPath}\" " +
+                    $"-map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:a 192k -shortest -movflags +faststart " +
+                    $"\"{finalOutputPath}\"";
+
+                var psi = new ProcessStartInfo
+                {
+                    FileName = ffmpegPath,
+                    Arguments = muxArgs,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                };
+
+                using Process muxProc = Process.Start(psi);
+                if (muxProc == null)
+                {
+                    error = "Failed to start ffmpeg mux process.";
+                    return false;
+                }
+
+                string muxErrTail = string.Empty;
+                muxProc.ErrorDataReceived += (_, e) =>
+                {
+                    if (!string.IsNullOrEmpty(e.Data))
+                    {
+                        muxErrTail = e.Data;
+                    }
+                };
+                muxProc.BeginErrorReadLine();
+                muxProc.WaitForExit(60000);
+
+                if (muxProc.ExitCode != 0)
+                {
+                    error = $"ffmpeg audio+video mux exited with code {muxProc.ExitCode}: {muxErrTail}";
+                    return false;
+                }
+                if (!File.Exists(finalOutputPath) || new FileInfo(finalOutputPath).Length <= 0)
+                {
+                    error = $"ffmpeg mux succeeded without producing output file '{finalOutputPath}'.";
+                    return false;
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = "Failed muxing video and audio tracks: " + ex.Message;
+                return false;
+            }
+        }
+
+        private static void TryDeleteTempFile(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                return;
+            }
+            try
+            {
+                if (File.Exists(path))
+                {
+                    File.Delete(path);
+                }
+            }
+            catch
+            {
+            }
         }
     }
 }
