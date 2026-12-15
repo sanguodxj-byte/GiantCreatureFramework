@@ -92,6 +92,13 @@ namespace GiantCreatureFramework
 
         public bool HasCustomStrikePixel => strikePixel.x > -9000f;
 
+        private static float Scale(float value, float multiplier, float minimum) =>
+            multiplier == 1f ? value : Mathf.Max(minimum, value * multiplier);
+
+        internal float MeleePowerFor(ThingDef race) => Scale(power, GiantStatOverrideManager.MeleeMultiplier(race), 1f);
+        internal float WarmupFor(ThingDef race) => Scale(warmupTime, GiantStatOverrideManager.CooldownMultiplier(race), 0.05f);
+        internal float CooldownFor(ThingDef race) => Scale(cooldownTime, GiantStatOverrideManager.CooldownMultiplier(race), 0.06f);
+
         public Vector2 ResolveStrikeUV(int texRes)
         {
             if (HasCustomStrikePixel)
@@ -307,6 +314,9 @@ namespace GiantCreatureFramework
         public long TotalShotsOrStrikesFired;
 
         public BonePartWeaponGroup(BoneNodeDef bone, int boneIndex, List<GiantPartAttackDef> attacks)
+            : this(bone, boneIndex, attacks, null) { }
+
+        internal BonePartWeaponGroup(BoneNodeDef bone, int boneIndex, List<GiantPartAttackDef> attacks, ThingDef race)
         {
             Bone = bone;
             BoneIndex = boneIndex;
@@ -314,7 +324,7 @@ namespace GiantCreatureFramework
             StrikeProfiles = new MeleeStrikeImpactProfile[Attacks.Length];
             if (Attacks.Length > 0 && Attacks[0].initialPhaseOffset01 > 0.001f)
             {
-                CooldownTicksLeft = Mathf.Max(1, Mathf.RoundToInt(Attacks[0].cooldownTime * 60f * Mathf.Clamp01(Attacks[0].initialPhaseOffset01)));
+                CooldownTicksLeft = Mathf.Max(1, Mathf.RoundToInt(Attacks[0].CooldownFor(race) * 60f * Mathf.Clamp01(Attacks[0].initialPhaseOffset01)));
             }
         }
 
@@ -426,6 +436,7 @@ namespace GiantCreatureFramework
     {
         private readonly CompGiantRig rigComp;
         private GiantRigDef activeRigDef;
+        private ThingDef OwnerRace => rigComp?.Pawn?.def;
         private BonePartWeaponGroup[] groups = Array.Empty<BonePartWeaponGroup>();
 
         private LocalTargetInfo forcedTarget = LocalTargetInfo.Invalid;
@@ -688,7 +699,7 @@ namespace GiantCreatureFramework
                         }
 
                         bool isTurret = rig.IsBoneInTurretSubtree(i, out float maxTurretArc);
-                        var grp = new BonePartWeaponGroup(node, i, validList)
+                        var grp = new BonePartWeaponGroup(node, i, validList, OwnerRace)
                         {
                             IsLookChainDriven = isLookDriven,
                             IsTurret = isTurret,
@@ -937,7 +948,7 @@ namespace GiantCreatureFramework
                         continue;
                     }
                     MeleeStrikeImpactProfile candProf = grp.StrikeProfiles[a];
-                    float dps = ComputeAttackTacticalDps(atk);
+                    float dps = ComputeAttackTacticalDps(atk, OwnerRace);
                     // Favor forward-facing primary jaws/horns/talons and longer-reaching frontal limbs for standoff geometry
                     bool isForward = Mathf.Abs(Mathf.DeltaAngle(0f, atk.sectorCenterDeg)) <= 75f;
                     float forwardBias = isForward ? 1.15f : 1.0f;
@@ -1092,7 +1103,7 @@ namespace GiantCreatureFramework
                             }
                         }
 
-                        float dps = ComputeAttackTacticalDps(atk);
+                        float dps = ComputeAttackTacticalDps(atk, OwnerRace);
                         if (dps > grpBestDps)
                         {
                             grpBestDps = dps;
@@ -2233,7 +2244,7 @@ namespace GiantCreatureFramework
                         hangar.CommandAttackTarget(chosenTarg, overdriveDurationTicks: 0, immediateBurstCount: 1);
                         grp.TotalShotsOrStrikesFired++;
                     }
-                    grp.CooldownTicksLeft = Mathf.Max(15, Mathf.RoundToInt(chosenAtk.cooldownTime * 60f / reloadMult));
+                    grp.CooldownTicksLeft = Mathf.Max(15, Mathf.RoundToInt(chosenAtk.CooldownFor(OwnerRace) * 60f / reloadMult));
                     return;
                 }
 
@@ -2241,7 +2252,7 @@ namespace GiantCreatureFramework
                 grp.ActiveAttackIndex = Array.IndexOf(grp.Attacks, chosenAtk);
                 grp.CurrentTarget = chosenTarg;
                 UpdateTargetWorldXZ(grp);
-                grp.WarmupTicksTotal = Mathf.Max(4, Mathf.RoundToInt(chosenAtk.warmupTime * 60f / reloadMult));
+                grp.WarmupTicksTotal = Mathf.Max(4, Mathf.RoundToInt(chosenAtk.WarmupFor(OwnerRace) * 60f / reloadMult));
                 grp.WarmupTicksLeft = grp.WarmupTicksTotal;
                 grp.TraverseHoldTicks = 0;
                 grp.AnimDurationTicks = chosenAtk.attackAnim != null ? Mathf.Max(6f, chosenAtk.attackAnim.durationTicks) : 20f;
@@ -2332,9 +2343,9 @@ namespace GiantCreatureFramework
             }
         }
 
-        private static void BeginFollowThroughAndCooldown(BonePartWeaponGroup grp, GiantPartAttackDef atk, float reloadMult)
+        private void BeginFollowThroughAndCooldown(BonePartWeaponGroup grp, GiantPartAttackDef atk, float reloadMult)
         {
-            grp.CooldownTicksLeft = Mathf.Max(8, Mathf.RoundToInt(atk.cooldownTime * 60f / reloadMult));
+            grp.CooldownTicksLeft = Mathf.Max(8, Mathf.RoundToInt(atk.CooldownFor(OwnerRace) * 60f / reloadMult));
             grp.BurstShotsRemaining = 0;
             grp.BurstShotTimer = 0;
             if (atk.attackAnim != null && grp.AnimSampleTick < grp.AnimDurationTicks - 1f)
@@ -3829,7 +3840,7 @@ namespace GiantCreatureFramework
             Vector2 strikeOriginXZ = (uint)grp.BoneIndex < (uint)worldPoses.Length && worldPoses[grp.BoneIndex].visible
                 ? worldPoses[grp.BoneIndex].jointWorldXZ
                 : new Vector2(caster.DrawPos.x, caster.DrawPos.z);
-            float finalDamage = Mathf.Max(1f, atk.power * meleeDmgFactor);
+            float finalDamage = Mathf.Max(1f, atk.MeleePowerFor(OwnerRace) * meleeDmgFactor);
             float primaryArmorPen = ResolveEffectivePartMeleeArmorPenetration(caster, atk.armorPenetration);
             int maxExtraTargets = atk.cleaveRadius > 0.25f ? 4 : 2;
 
@@ -5610,17 +5621,19 @@ namespace GiantCreatureFramework
             return bestImmediate != null;
         }
 
-        public static float ComputeAttackTacticalDps(GiantPartAttackDef atk)
+        public static float ComputeAttackTacticalDps(GiantPartAttackDef atk) => ComputeAttackTacticalDps(atk, null);
+
+        private static float ComputeAttackTacticalDps(GiantPartAttackDef atk, ThingDef race)
         {
             if (atk == null)
             {
                 return 0f;
             }
-            float cycle = Mathf.Max(0.6f, atk.warmupTime + atk.cooldownTime);
+            float cycle = Mathf.Max(0.6f, atk.WarmupFor(race) + atk.CooldownFor(race));
             float weight = Mathf.Max(0.25f, atk.selectionWeight);
             if (atk.kind == GiantPartAttackKind.Melee)
             {
-                return (atk.power * Mathf.Max(1, atk.burstShotCount) * weight) / cycle;
+                return (atk.MeleePowerFor(race) * Mathf.Max(1, atk.burstShotCount) * weight) / cycle;
             }
 
             float perShot = 26f;
@@ -5636,7 +5649,7 @@ namespace GiantCreatureFramework
                     perShot = baseDmg * aoeMult;
                 }
             }
-            return (perShot * Mathf.Max(1, atk.burstShotCount) * weight) / cycle;
+            return (perShot * GiantStatOverrideManager.RangedMultiplier(race) * Mathf.Max(1, atk.burstShotCount) * weight) / cycle;
         }
 
         public static bool IsCapitalMainRangedWeapon(
@@ -5887,7 +5900,7 @@ namespace GiantCreatureFramework
                         }
                     }
 
-                    float dps = ComputeAttackTacticalDps(atk);
+                    float dps = ComputeAttackTacticalDps(atk, OwnerRace);
                     if (dps > grpBestMax)
                     {
                         grpBestMax = dps;
@@ -6047,7 +6060,7 @@ namespace GiantCreatureFramework
                             continue;
                         }
 
-                        float dps = ComputeAttackTacticalDps(atk);
+                        float dps = ComputeAttackTacticalDps(atk, OwnerRace);
                         if (dps > grpSampleBest)
                         {
                             grpSampleBest = dps;
@@ -6092,7 +6105,7 @@ namespace GiantCreatureFramework
                         {
                             continue;
                         }
-                        float atkDps = ComputeAttackTacticalDps(atk);
+                        float atkDps = ComputeAttackTacticalDps(atk, OwnerRace);
                         float alignedMuzzleDist = ComputeSampledRangedMuzzleDistance(
                             grp,
                             atk,
@@ -6264,7 +6277,7 @@ namespace GiantCreatureFramework
                         {
                             continue;
                         }
-                        float dps = ComputeAttackTacticalDps(atk);
+                        float dps = ComputeAttackTacticalDps(atk, OwnerRace);
                         if (dps > grpMelee)
                         {
                             grpMelee = dps;
@@ -6272,7 +6285,7 @@ namespace GiantCreatureFramework
                     }
                     else
                     {
-                        float dps = ComputeAttackTacticalDps(atk);
+                        float dps = ComputeAttackTacticalDps(atk, OwnerRace);
                         if (dps > grpRanged)
                         {
                             grpRanged = dps;
