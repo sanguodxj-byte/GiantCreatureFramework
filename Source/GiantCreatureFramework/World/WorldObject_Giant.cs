@@ -106,6 +106,44 @@ namespace GiantCreatureFramework
             }
         }
 
+        internal bool CanFitDeal(TradeDeal deal)
+        {
+            Pawn giant = worldGiant.Pawn;
+            ThingOwner inventory = giant?.inventory?.innerContainer;
+            double massChange = 0;
+            deal.UpdateCurrencyCount();
+            foreach (Tradeable line in deal.AllTradeables)
+            {
+                if (line.IsFavor || line.ActionToDo == TradeAction.None)
+                {
+                    continue;
+                }
+                bool buying = line.ActionToDo == TradeAction.PlayerBuys;
+                var stacks = buying ? line.thingsTrader : line.thingsColony;
+                int remaining = buying ? line.CountToTransferToSource : line.CountToTransferToDestination;
+                // ResolveTrade takes these stacks in list order and caps currency at available funds.
+                foreach (Thing stack in stacks)
+                {
+                    if (remaining <= 0) break;
+                    int count = Mathf.Min(remaining, stack.stackCount);
+                    remaining -= count;
+                    if (buying && !(stack is Pawn))
+                    {
+                        if (inventory == null && count > 0) return false;
+                        massChange += (double)count * stack.GetStatValue(StatDefOf.Mass);
+                    }
+                    else if (!buying && stack.holdingOwner == inventory)
+                    {
+                        massChange -= (double)count * stack.GetStatValue(StatDefOf.Mass);
+                    }
+                }
+            }
+            if (massChange <= 0) return true;
+            double finalMass = GiantCrewProvisionsUtility.GetGiantInventoryMassPreciseKg(giant) + massChange;
+            return finalMass <= (double)GiantCrewProvisionsUtility.GetGiantCargoCapacityKg(giant)
+                + GiantCrewProvisionsUtility.CargoMassToleranceKg;
+        }
+
         public void GiveSoldThingToTrader(Thing toGive, int countToGive, Pawn playerNegotiator)
         {
             if (toGive == null || countToGive <= 0 || settlement == null)

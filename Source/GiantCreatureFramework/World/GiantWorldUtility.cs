@@ -477,6 +477,21 @@ namespace GiantCreatureFramework
     [HarmonyPatch]
     public static class HarmonyPatches_GiantWorld
     {
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(TradeDeal), nameof(TradeDeal.TryExecute))]
+        public static bool TryExecute_WorldGiantCargo_Prefix(TradeDeal __instance, ref bool actuallyTraded, ref bool __result)
+        {
+            if (TradeSession.giftMode || !(TradeSession.trader is WorldGiantSettlementTraderAdapter trader)
+                || trader.CanFitDeal(__instance))
+            {
+                return true;
+            }
+            Messages.Message("GCF_Provisions_TooHeavy".Translate(), MessageTypeDefOf.RejectInput, historical: false);
+            actuallyTraded = false;
+            __result = false;
+            return false;
+        }
+
         [HarmonyPostfix]
         [HarmonyPatch(typeof(GenWorldUI), nameof(GenWorldUI.WorldObjectsUnderMouse))]
         public static void WorldObjectsUnderMouse_Postfix(Vector2 mousePos, ref List<WorldObject> __result)
